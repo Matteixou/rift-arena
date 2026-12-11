@@ -1,7 +1,9 @@
 # Page itch.io : textes prêts à coller
 
-À coller dans **Edit game** sur itch.io. Remplacer `<toi>` par ton nom GitHub ;
-ajouter 3 à 5 captures (accueil, partie à plusieurs, page de debug) et un GIF.
+À coller dans **Edit game** sur itch.io. Remplacer `<toi>` par ton nom GitHub.
+Les captures sont prêtes dans [`media/`](media/) : `partie.gif` (une manche
+filmée, 7 s), `partie.png`, `debug.png` et `accueil.png`. Elles se refont avec
+`client/playwright/capture.spec.ts` (commande dans le README).
 Le réglage du projet est décrit dans [`deploiement.md`](deploiement.md).
 
 ## Champs courts

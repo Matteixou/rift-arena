@@ -4,6 +4,8 @@ Tir multijoueur en vue de dessus, jouable dans le navigateur : serveur de jeu
 autoritaire en **Go**, client **TypeScript + PixiJS**. Projet portfolio centré sur
 le temps réel et le netcode (prédiction, interpolation, compensation de lag).
 
+![Une manche filmée : Vega élimine Lynx puis Orion au fusil d'assaut](docs/media/partie.gif)
+
 ## État
 
 **Jouer :** [rift-arena-gamma.vercel.app](https://rift-arena-gamma.vercel.app).
@@ -197,6 +199,12 @@ RIFT_E2E_SERVER=http://localhost:8080 RIFT_E2E_MEASURE=1 pnpm exec vitest run sr
 pnpm exec playwright install --only-shell chromium   # une fois, environ 300 Mo
 RIFT_E2E_SERVER=http://localhost:8080 pnpm e2e:browser
 
+# Captures du README et d'itch.io (docs/media/) : une partie filmée contre 3
+# adversaires pilotés par le test, sur un serveur sans base. Le GIF se coupe
+# ensuite avec ffmpeg (commande en tête de client/playwright/capture.spec.ts).
+docker run -d --name rift-capture -p 8086:8080 -e MAX_CONNS_PER_IP=30 rift-arena-server
+RIFT_CAPTURE=1 RIFT_E2E_SERVER=http://localhost:8086 pnpm exec playwright test capture
+
 # Carte : repartir d'une base générée (ensuite, éditer shared/maps/arena.json dans Tiled)
 node scripts/gen-map.mjs
 ```
@@ -231,7 +239,7 @@ client/                 TypeScript + Vite + PixiJS
   src/render/           PixiJS : carte, joueurs, caméra
   src/ui/               salon, classement, HUD, réglages, page de debug
   src/e2e/              test de bout en bout contre un vrai serveur, client sans rendu
-  playwright/           parcours d'un joueur dans Chromium
+  playwright/           parcours d'un joueur dans Chromium, captures du README
 shared/                 partagé client/serveur
   config.json           règles : joueur, manche, armes, plafond de rembobinage
   maps/arena.json       carte (format JSON de Tiled)
@@ -242,6 +250,7 @@ scripts/gen-map.mjs     générateur de la carte de départ
 docs/netcode.md         choix du netcode, mesures et pistes de V2
 docs/architecture.md    schémas d'architecture (Mermaid)
 docs/itch.md            textes de la page itch.io, prêts à coller
+docs/media/             GIF de partie et captures (README, itch.io)
 ```
 
 Le cahier des charges prévoyait `internal/net` pour le WebSocket et le codec.
