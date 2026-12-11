@@ -1,6 +1,9 @@
 :root {
   color-scheme: dark;
   font-family: system-ui, sans-serif;
+  /* Police des titres et du HUD : condensée, sans fichier à télécharger. */
+  --hud-font:
+    bahnschrift, 'DIN Alternate', 'Roboto Condensed', 'Arial Narrow', system-ui, sans-serif;
 }
 
 html,
@@ -18,8 +21,6 @@ body {
 }
 
 .hud {
-  --hud-font:
-    bahnschrift, 'DIN Alternate', 'Roboto Condensed', 'Arial Narrow', system-ui, sans-serif;
   --hud-panel: rgb(12 15 20 / 72%);
   --hud-line: rgb(255 255 255 / 10%);
   --hud-accent: #e69f00;
@@ -696,116 +697,614 @@ body {
   }
 }
 
-/* --- Accueil ---------------------------------------------------------- */
+/* --- Écran titre (accueil) --------------------------------------------- */
 
+/* Plein écran par-dessus la carte qui défile (render/attract.ts) : un voile
+   sombre à gauche pour le menu, plus léger à droite pour laisser voir l'arène. */
 .lobby {
+  --lobby-accent: #e69f00;
+  --lobby-accent-hot: #ffb627;
+  --lobby-ink: #0b0d11;
+  --lobby-text: #f4f6fa;
+  --lobby-muted: #a9b2c0;
+  --lobby-line: rgb(255 255 255 / 12%);
+  --lobby-panel: rgb(11 14 19 / 82%);
+  --lobby-online: #3ddc84;
+
   position: fixed;
-  top: 50%;
-  left: 50%;
+  inset: 0;
   z-index: 1;
-  transform: translate(-50%, -50%);
-  width: min(420px, calc(100vw - 32px));
-  padding: 24px 28px;
-  border-radius: 10px;
-  background: rgb(20 23 28 / 92%);
-  box-shadow: 0 8px 32px rgb(0 0 0 / 50%);
+  display: grid;
+  grid-template-columns: minmax(0, 520px) minmax(0, 1fr) minmax(260px, 330px);
+  /* Jamais plus petite que son contenu : sur un écran bas, l'accueil défile
+     au lieu de couper le logo. */
+  grid-template-rows: minmax(min-content, 1fr) auto;
+  gap: 24px 32px;
+  padding: clamp(20px, 6vh, 64px) clamp(20px, 5vw, 72px) 14px;
+  overflow-y: auto;
+  background:
+    repeating-linear-gradient(0deg, rgb(255 255 255 / 2.2%) 0 1px, transparent 1px 3px),
+    radial-gradient(ellipse 60% 70% at 0% 30%, rgb(230 159 0 / 9%), transparent 70%),
+    linear-gradient(
+      90deg,
+      rgb(7 9 13 / 95%) 0%,
+      rgb(7 9 13 / 84%) 36%,
+      rgb(7 9 13 / 28%) 66%,
+      rgb(7 9 13 / 64%) 100%
+    ),
+    linear-gradient(0deg, rgb(7 9 13 / 85%) 0%, transparent 22%);
 }
 
+/* Le contenu de l'accueil se masque avec l'attribut hidden, quel que soit son display. */
 .lobby[hidden],
 .lobby [hidden] {
-  display: none;
+  display: none !important;
 }
 
+.lobby-main {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: center;
+  min-width: 0;
+}
+
+/* Entrée à l'écran : chaque bloc glisse à son tour (--i, posé par lobby.ts). */
+.lobby-main > *,
+.lobby-side > * {
+  animation: lobby-in 560ms cubic-bezier(0.2, 0.8, 0.2, 1) calc(var(--i, 0) * 70ms + 60ms) both;
+}
+
+.lobby-side > * {
+  animation-name: lobby-in-right;
+}
+
+@keyframes lobby-in {
+  from {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+}
+
+@keyframes lobby-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+
+.lobby-kicker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+  font: 600 13px/1 var(--hud-font);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--lobby-accent);
+}
+
+.lobby-kicker::before {
+  content: '';
+  width: 28px;
+  height: 2px;
+  background: currentColor;
+}
+
+/* Logo : RIFT en grand, ARENA en contour, déchirés par une faille orange. */
 .lobby-title {
+  position: relative;
+  width: fit-content;
   margin: 0;
-  font-size: 32px;
-  letter-spacing: 0.02em;
+  font-family: var(--hud-font);
+  font-weight: 700;
+  font-stretch: condensed;
+  line-height: 0.84;
+  text-transform: uppercase;
+}
+
+.lobby-title-rift {
+  display: block;
+  font-size: clamp(72px, 15vh, 150px);
+  letter-spacing: 0.01em;
+  color: var(--lobby-text);
+  text-shadow: 0 8px 36px rgb(0 0 0 / 65%);
+  animation: lobby-glitch 900ms steps(1) 180ms both;
+}
+
+.lobby-title-arena {
+  display: block;
+  margin-top: 0.18em;
+  font-size: clamp(30px, 6.2vh, 62px);
+  letter-spacing: 0.5em;
+  color: transparent;
+  -webkit-text-stroke: 1.5px var(--lobby-accent);
+}
+
+.lobby-title::after {
+  content: '';
+  position: absolute;
+  left: -6%;
+  top: 66%;
+  width: 92%;
+  height: 4px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--lobby-accent) 18%,
+    var(--lobby-accent-hot) 70%,
+    transparent
+  );
+  box-shadow: 0 0 18px rgb(230 159 0 / 55%);
+  transform: rotate(-4deg);
+  transform-origin: left center;
+  animation: lobby-slash 520ms cubic-bezier(0.2, 0.8, 0.2, 1) 760ms both;
+}
+
+@keyframes lobby-slash {
+  from {
+    transform: rotate(-4deg) scaleX(0);
+  }
+}
+
+/* Apparition du logo en interférences, une seule fois. */
+@keyframes lobby-glitch {
+  0% {
+    opacity: 0;
+  }
+
+  10% {
+    opacity: 1;
+    clip-path: inset(12% 0 52% 0);
+    text-shadow:
+      -7px 0 #ff5a36,
+      7px 0 #56b4e9;
+  }
+
+  22% {
+    clip-path: inset(48% 0 8% 0);
+    text-shadow:
+      5px 0 #ff5a36,
+      -5px 0 #56b4e9;
+  }
+
+  34% {
+    clip-path: inset(0);
+    text-shadow:
+      -3px 0 #ff5a36,
+      3px 0 #56b4e9;
+  }
+
+  52% {
+    text-shadow:
+      1px 0 #ff5a36,
+      -1px 0 #56b4e9;
+  }
+
+  100% {
+    opacity: 1;
+    clip-path: inset(0);
+    text-shadow: 0 8px 36px rgb(0 0 0 / 65%);
+  }
 }
 
 .lobby-tagline {
-  margin: 4px 0 16px;
-  opacity: 0.8;
+  max-width: 42ch;
+  margin: 22px 0 0;
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--lobby-muted);
 }
 
-.lobby-status {
-  margin: 0 0 12px;
+.lobby-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lobby-modes li {
+  padding: 6px 12px 5px;
+  font: 600 12px/1 var(--hud-font);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #d8dee9;
+  background: rgb(255 255 255 / 8%);
+  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+}
+
+/* État du serveur : point clignotant, puis vert une fois en ligne. */
+.lobby-connection {
+  margin-top: 28px;
+}
+
+.lobby-server {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font: 600 12px/1 var(--hud-font);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #d8dee9;
+}
+
+.lobby-server-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--lobby-accent);
+  animation: lobby-blink 700ms ease-in-out infinite alternate;
+}
+
+.lobby[data-server='online'] .lobby-server-dot {
+  background: var(--lobby-online);
+  box-shadow: 0 0 10px var(--lobby-online);
+  animation: none;
+}
+
+.lobby-server-time {
+  color: var(--lobby-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes lobby-blink {
+  to {
+    opacity: 0.25;
+  }
 }
 
 .lobby-progress {
-  height: 4px;
-  margin-bottom: 16px;
-  border-radius: 2px;
-  background: linear-gradient(90deg, #262b33 0%, #56b4e9 50%, #262b33 100%) 0 0 / 200% 100%;
-  animation: lobby-wait 1.2s linear infinite;
+  max-width: 320px;
+  height: 3px;
+  margin-top: 10px;
+  background:
+    linear-gradient(90deg, transparent, var(--lobby-accent), transparent) 0 0 / 40% 100% no-repeat,
+    rgb(255 255 255 / 8%);
+  animation: lobby-wait 1.3s ease-in-out infinite;
 }
 
 @keyframes lobby-wait {
+  from {
+    background-position:
+      -70% 0,
+      0 0;
+  }
+
   to {
-    background-position: -200% 0;
+    background-position:
+      170% 0,
+      0 0;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .lobby-progress {
-    animation: none;
-  }
+.lobby-status {
+  margin: 10px 0 0;
+  color: #e5e9f0;
 }
 
 .lobby-form {
   display: grid;
-  gap: 6px;
+  gap: 8px;
+  max-width: 420px;
+  margin-top: 18px;
 }
 
 .lobby-label {
-  font-weight: 600;
+  font: 600 12px/1 var(--hud-font);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--lobby-muted);
 }
 
 .lobby-input {
-  font: inherit;
-  padding: 8px 10px;
-  border: 1px solid #4c566a;
-  border-radius: 4px;
-  color: inherit;
-  background: #1e2229;
+  padding: 12px 14px;
+  border: 1px solid var(--lobby-line);
+  border-left: 3px solid var(--lobby-accent);
+  border-radius: 0;
+  font: 600 20px/1.2 var(--hud-font);
+  letter-spacing: 0.04em;
+  color: var(--lobby-text);
+  background: rgb(8 10 14 / 82%);
+  transition:
+    border-color 150ms,
+    background-color 150ms;
+}
+
+.lobby-input:hover,
+.lobby-input:focus {
+  border-color: rgb(230 159 0 / 65%);
+  background: rgb(14 17 23 / 94%);
 }
 
 .lobby-hint {
   margin: 0;
-  font-size: 13px;
-  opacity: 0.75;
+  font-size: 12px;
+  color: var(--lobby-muted);
 }
 
-.lobby-play,
-.lobby-secondary {
-  font: inherit;
+/* Bouton principal : coins coupés et reflet qui passe (fond animé, jamais la
+   position : le bouton reste immobile sous la souris et pour les tests). */
+.lobby-play {
+  position: relative;
   margin-top: 10px;
-  padding: 10px;
+  padding: 17px 28px 16px 54px;
   border: 0;
-  border-radius: 4px;
-  font-weight: 600;
-  color: #14171c;
-  background: #e69f00;
+  border-radius: 0;
+  font: 700 22px/1 var(--hud-font);
+  letter-spacing: 0.14em;
+  text-align: left;
+  text-transform: uppercase;
+  color: var(--lobby-ink);
+  background:
+    linear-gradient(105deg, transparent 40%, rgb(255 255 255 / 50%) 50%, transparent 60%) 0 0 / 250%
+      100% no-repeat,
+    var(--lobby-accent);
+  clip-path: polygon(
+    0 0,
+    calc(100% - 16px) 0,
+    100% 16px,
+    100% 100%,
+    16px 100%,
+    0 calc(100% - 16px)
+  );
   cursor: pointer;
+  animation: lobby-sheen 3.6s ease-in-out 1.8s infinite;
+  transition: background-color 150ms;
+}
+
+.lobby-play::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 24px;
+  width: 14px;
+  height: 16px;
+  margin-top: -8px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.lobby-play:hover:not(:disabled) {
+  background-color: var(--lobby-accent-hot);
+}
+
+.lobby-play:active:not(:disabled) {
+  background-color: #cf8a00;
+}
+
+/* Le contour de focus serait coupé avec les coins : il est dessiné dedans. */
+.lobby .lobby-play:focus-visible {
+  outline: none;
+  box-shadow:
+    inset 0 0 0 3px var(--lobby-ink),
+    inset 0 0 0 5px #56b4e9;
+}
+
+@keyframes lobby-sheen {
+  0% {
+    background-position:
+      130% 0,
+      0 0;
+  }
+
+  45%,
+  100% {
+    background-position:
+      -30% 0,
+      0 0;
+  }
 }
 
 .lobby-play:disabled {
-  opacity: 0.5;
+  color: rgb(11 13 17 / 70%);
+  background: #7a6232;
   cursor: wait;
-}
-
-.lobby-secondary {
-  width: 100%;
-  color: inherit;
-  background: #3b4252;
+  animation: none;
 }
 
 .lobby-error {
-  margin: 12px 0 0;
-  color: #ffb27a;
+  max-width: 420px;
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  border-left: 3px solid #ff5a36;
+  color: #ffc4b0;
+  background: rgb(255 90 54 / 14%);
 }
 
 .lobby-error:empty {
   display: none;
+}
+
+/* Menu secondaire, façon menu de jeu : un trait qui s'allonge au survol. */
+.lobby-menu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 26px;
+  margin-top: 16px;
+}
+
+.lobby-secondary {
+  position: relative;
+  padding: 8px 0 8px 20px;
+  border: 0;
+  font: 600 14px/1 var(--hud-font);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #d8dee9;
+  background: none;
+  cursor: pointer;
+  transition: color 150ms;
+}
+
+.lobby-secondary::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 9px;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--lobby-accent);
+  transition: width 150ms;
+}
+
+.lobby-secondary:hover {
+  color: #fff;
+}
+
+.lobby-secondary:hover::before {
+  width: 14px;
+}
+
+/* Colonne de droite : classement et commandes, en cartes. */
+.lobby-side {
+  display: grid;
+  grid-column: 3;
+  grid-row: 1;
+  align-self: end;
+  gap: 14px;
+  min-width: 0;
+}
+
+.lobby-card,
+.leaderboard {
+  padding: 14px 16px 16px;
+  border: 1px solid var(--lobby-line);
+  border-top: 2px solid var(--lobby-accent);
+  background: var(--lobby-panel);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 40%);
+}
+
+.lobby-card-title {
+  margin: 0 0 12px;
+  font: 700 13px/1 var(--hud-font);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--lobby-text);
+}
+
+.lobby-keys {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 7px 14px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.lobby-keys dt {
+  display: flex;
+  gap: 3px;
+}
+
+.lobby-keys dd {
+  margin: 0;
+  color: var(--lobby-muted);
+}
+
+.lobby-kbd {
+  min-width: 13px;
+  padding: 4px 6px 3px;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  font: 600 12px/1.1 var(--hud-font);
+  text-align: center;
+  color: var(--lobby-text);
+  background: rgb(255 255 255 / 7%);
+}
+
+.lobby-footer {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  justify-content: space-between;
+  gap: 4px 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--lobby-line);
+  font: 600 11px/1.4 var(--hud-font);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgb(169 178 192 / 85%);
+  animation: lobby-fade 700ms ease 700ms both;
+}
+
+.lobby-footer p {
+  margin: 0;
+}
+
+.lobby-footer a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
+.lobby-footer a:hover {
+  color: #fff;
+}
+
+.lobby-footer a:focus-visible {
+  outline: 2px solid #56b4e9;
+  outline-offset: 2px;
+}
+
+@keyframes lobby-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Écran étroit ou bas (fenêtre réduite, iframe d'itch.io) : une seule colonne
+   qui défile, le bouton Jouer toujours accessible. */
+@media (max-width: 899px) {
+  .lobby {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    background:
+      repeating-linear-gradient(0deg, rgb(255 255 255 / 2.2%) 0 1px, transparent 1px 3px),
+      rgb(7 9 13 / 86%);
+  }
+
+  .lobby-main {
+    align-self: start;
+  }
+
+  .lobby-side {
+    grid-column: 1;
+    grid-row: 2;
+    align-self: start;
+    max-width: 420px;
+  }
+
+  .lobby-footer {
+    grid-row: 3;
+  }
+}
+
+@media (max-height: 700px) {
+  .lobby-tagline {
+    margin-top: 14px;
+  }
+
+  .lobby-connection {
+    margin-top: 18px;
+  }
+
+  .lobby-form {
+    margin-top: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lobby *,
+  .lobby *::before,
+  .lobby *::after,
+  .lobby-footer {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 /* --- Page de debug réseau (?debug=1) ------------------------------------ */
@@ -887,21 +1386,9 @@ body {
   outline-offset: 2px;
 }
 
-/* --- Classement global, sur l'accueil ----------------------------------- */
+/* --- Classement global, sur l'écran titre ------------------------------ */
 
-/* Le classement allonge l'accueil : sur un petit écran (iframe d'itch.io), il
-   défile au lieu d'être coupé en haut et en bas. */
-.lobby {
-  max-height: calc(100dvh - 24px - 48px); /* 48px : le padding vertical de .lobby */
-  overflow-y: auto;
-}
-
-.leaderboard {
-  margin-top: 20px;
-  padding-top: 14px;
-  border-top: 1px solid rgb(255 255 255 / 10%);
-}
-
+/* Carte de la colonne de droite (même cadre que .lobby-card, plus haut). */
 .leaderboard[hidden],
 .leaderboard [hidden] {
   display: none;
@@ -912,25 +1399,30 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
 .leaderboard-title {
   margin: 0;
-  font-size: 16px;
+  font: 700 13px/1 var(--hud-font);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .leaderboard-tabs {
   display: flex;
-  gap: 4px;
+  gap: 2px;
 }
 
 .leaderboard-tab {
-  font: inherit;
-  font-size: 13px;
-  padding: 3px 10px;
+  padding: 5px 7px 4px;
   border: 1px solid #4c566a;
-  border-radius: 999px;
+  border-radius: 0;
+  font: 600 11px/1 var(--hud-font);
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  text-transform: uppercase;
   color: inherit;
   background: transparent;
   cursor: pointer;
@@ -940,7 +1432,6 @@ body {
   border-color: #e69f00;
   color: #14171c;
   background: #e69f00;
-  font-weight: 600;
 }
 
 .leaderboard-tab:focus-visible {
@@ -974,23 +1465,31 @@ body {
 }
 
 .leaderboard-table th {
-  font-size: 12px;
-  font-weight: 600;
+  font: 600 11px/1 var(--hud-font);
+  letter-spacing: 0.12em;
   text-align: left;
+  text-transform: uppercase;
   opacity: 0.7;
 }
 
 .leaderboard-table th,
 .leaderboard-table td {
-  padding: 3px 4px;
+  padding: 4px;
 }
 
 .leaderboard-table tbody tr:nth-child(odd) {
   background: rgb(255 255 255 / 4%);
 }
 
+/* Le premier du classement ressort. */
+.leaderboard-table tbody tr:first-child td {
+  color: #ffb627;
+  font-weight: 700;
+}
+
 .leaderboard-rank {
   width: 32px; /* en px : l'en-tête, plus petit, doit garder la même colonne */
+  font-family: var(--hud-font);
   opacity: 0.75;
 }
 
@@ -1002,6 +1501,7 @@ body {
 
 .leaderboard-kills {
   width: 56px;
+  font-family: var(--hud-font);
   text-align: right;
 }
 

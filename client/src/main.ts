@@ -1,10 +1,17 @@
 import arena from '@shared/maps/arena.json';
+import { version } from '../package.json';
 import './style.css';
 import { SoundBoard } from './audio/soundBoard';
 import { radiansToAngle } from './game/angle';
 import { type GameMap, parseTiledMap } from './game/map';
 import { FIXED_SCALE, moveParams, RULES } from './game/rules';
-import { Controls, keyboardLayout, movementKeyLabels } from './input/controls';
+import {
+  Controls,
+  keyboardLayout,
+  type KeyboardLayoutMap,
+  keyName,
+  movementKeyLabels,
+} from './input/controls';
 import { LOCAL_PLAYER_ID, LocalGame } from './local/localGame';
 import {
   ApiError,
@@ -17,14 +24,19 @@ import {
 import { NAME_PATTERN } from './net/protocol';
 import { conditionsFromQuery } from './net/socket';
 import { startSession } from './online/session';
+import { AttractCamera } from './render/attract';
 import { Scene } from './render/scene';
-import { type KeyBindings, loadSettings, saveSettings } from './settings';
+import { type KeyBindings, loadSettings, saveSettings, type Settings } from './settings';
 import { Hud } from './ui/hud';
 import { LeaderboardPanel } from './ui/leaderboard';
 import { closeMessage, Lobby } from './ui/lobby';
 import { SettingsPanel } from './ui/settings';
 
 const NAME_KEY = 'rift-arena:pseudo';
+/** Dépôt public du projet, en bas de l'écran titre. */
+const SOURCE_URL = 'https://github.com/Matteixou/rift-arena';
+/** Joueurs au plus par salon (règle du serveur, internal/room). */
+const MAX_PLAYERS = 10;
 
 /**
  * Partie en ligne (par défaut) : accueil, réveil du serveur, salon par lien
@@ -40,16 +52,40 @@ async function startOnline(
   const server = serverUrl();
   const requested = params.get('salon');
   let roomCode = requested && ROOM_CODE_PATTERN.test(requested) ? requested : null;
-  const lobby = new Lobby(host, savedName());
-  const { sounds, panel, keys } = setupSettings(host);
+  const lobby = new Lobby(host, savedName(), {
+    version,
+    roundSeconds: RULES.round.duration,
+    weapons: RULES.weapons.length,
+    maxPlayers: MAX_PLAYERS,
+    sourceUrl: SOURCE_URL,
+  });
+  // Commandes de l'écran titre : les touches choisies, nommées d'après le clavier.
+  let layout: KeyboardLayoutMap | null = null;
+  const showKeys = (k: KeyBindings): void => {
+    lobby.setKeys(
+      [k.up, k.left, k.down, k.right].map((code) => keyName(code, layout)),
+      keyName(k.reload, layout),
+    );
+  };
+  const { sounds, panel, keys } = setupSettings(host, (s) => {
+    showKeys(s.keys);
+  });
+  showKeys(keys());
+  void keyboardLayout().then((l) => {
+    layout = l;
+    showKeys(keys());
+  });
   lobby.onSettings = () => {
     panel.open();
   };
   const scene = await Scene.create(host, map, RULES.player.maxHealth);
-  scene.follow(
-    (map.width * (map.tileSize / FIXED_SCALE)) / 2,
-    (map.height * (map.tileSize / FIXED_SCALE)) / 2,
+  // Derrière l'écran titre, la carte défile lentement.
+  const attract = new AttractCamera(
+    scene,
+    map.width * (map.tileSize / FIXED_SCALE),
+    map.height * (map.tileSize / FIXED_SCALE),
   );
+  attract.start();
 
   await waitForServer(server, () => {
     lobby.setWaking(true);
@@ -69,6 +105,7 @@ async function startOnline(
 
   lobby.onNewRoom = () => {
     setRoom(null);
+    lobby.clearError();
     lobby.setReady(null);
   };
 
@@ -102,13 +139,26 @@ async function startOnline(
         keys,
         settings: panel,
         onStart: () => {
+          attract.stop();
           lobby.hide();
         },
         onEnd: (closeCode) => {
-          const { text, offerNewRoom } = closeMessage(closeCode);
-          lobby.setReady(roomCode);
+          attract.start();
+          const { text, offerNewRoom, serverLost } = closeMessage(closeCode);
           lobby.showError(text, offerNewRoom);
           void leaderboard.refresh();
+          if (!serverLost) {
+            lobby.setReady(roomCode);
+            return;
+          }
+          // Le serveur a pu redémarrer ou tomber : le bouton Jouer attend
+          // qu'il réponde de nouveau, l'erreur reste affichée.
+          lobby.setWaking(false);
+          void waitForServer(server, () => {
+            lobby.setWaking(true);
+          }).then(() => {
+            lobby.setReady(roomCode);
+          });
         },
       });
     })();
@@ -119,7 +169,10 @@ async function startOnline(
  * Réglages enregistrés, bruitages et fenêtre des réglages. Le son n'est créé
  * qu'au premier clic ou à la première touche : les navigateurs l'exigent.
  */
-function setupSettings(host: HTMLElement): {
+function setupSettings(
+  host: HTMLElement,
+  onChange: (s: Settings) => void,
+): {
   sounds: SoundBoard;
   panel: SettingsPanel;
   keys: () => KeyBindings;
@@ -140,6 +193,7 @@ function setupSettings(host: HTMLElement): {
     settings = s;
     sounds.setVolume(s.volume);
     saveSettings(s);
+    onChange(s);
   };
   panel.onPreview = () => {
     sounds.play('pistol');
