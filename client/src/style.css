@@ -842,3 +842,124 @@ body {
   outline: 2px solid #56b4e9;
   outline-offset: 2px;
 }
+
+/* --- Classement global, sur l'accueil ----------------------------------- */
+
+.leaderboard {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid rgb(255 255 255 / 10%);
+}
+
+.leaderboard[hidden],
+.leaderboard [hidden] {
+  display: none;
+}
+
+.leaderboard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.leaderboard-title {
+  margin: 0;
+  font-size: 16px;
+}
+
+.leaderboard-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.leaderboard-tab {
+  font: inherit;
+  font-size: 13px;
+  padding: 3px 10px;
+  border: 1px solid #4c566a;
+  border-radius: 999px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.leaderboard-tab[aria-pressed='true'] {
+  border-color: #e69f00;
+  color: #14171c;
+  background: #e69f00;
+  font-weight: 600;
+}
+
+.leaderboard-tab:focus-visible {
+  outline: 2px solid #56b4e9;
+  outline-offset: 2px;
+}
+
+.leaderboard-table {
+  display: block;
+  max-height: 210px;
+  overflow-y: auto;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.leaderboard-table thead,
+.leaderboard-table tbody {
+  display: table;
+  width: 100%;
+  table-layout: fixed;
+}
+
+.leaderboard-caption {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.leaderboard-table th {
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  opacity: 0.7;
+}
+
+.leaderboard-table th,
+.leaderboard-table td {
+  padding: 3px 4px;
+}
+
+.leaderboard-table tbody tr:nth-child(odd) {
+  background: rgb(255 255 255 / 4%);
+}
+
+.leaderboard-rank {
+  width: 2.5em;
+  opacity: 0.75;
+}
+
+.leaderboard-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.leaderboard-kills {
+  width: 4em;
+  text-align: right;
+}
+
+.leaderboard-table th.leaderboard-kills {
+  text-align: right;
+}
+
+.leaderboard-empty {
+  margin: 0;
+  font-size: 13px;
+  opacity: 0.75;
+}

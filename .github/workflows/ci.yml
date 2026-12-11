@@ -18,6 +18,19 @@ jobs:
     defaults:
       run:
         working-directory: server
+    # Base jetable pour les tests du classement (internal/store), qui sont
+    # ignorés sans RIFT_TEST_DATABASE_URL.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: rift
+          POSTGRES_PASSWORD: rift
+          POSTGRES_DB: rift
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rift" --health-interval 2s --health-timeout 5s --health-retries 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
@@ -28,7 +41,9 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
       - run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
-      - name: Tests (détecteur de courses) et couverture
+      - name: Tests (détecteur de courses) et couverture, base comprise
+        env:
+          RIFT_TEST_DATABASE_URL: postgres://rift:rift@localhost:5432/rift?sslmode=disable
         run: go test -race -coverprofile=coverage.out ./...
       - name: Couverture ≥ 80 % sur internal/game
         run: |
@@ -36,6 +51,23 @@ jobs:
           pct=$(go tool cover -func=game.out | awk '/^total:/ { sub("%", "", $3); print $3 }')
           echo "Couverture de internal/game : $pct %"
           awk -v p="$pct" 'BEGIN { exit !(p >= 80) }'
+
+  sqlc:
+    name: Code SQL généré à jour
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      # Échoue si internal/store/db ne correspond plus à queries.sql ou aux
+      # migrations : relancer « sqlc generate » (commande dans le README).
+      - name: sqlc diff
+        run: CGO_ENABLED=1 go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 diff
 
   client:
     name: Client TypeScript
@@ -123,7 +155,7 @@ jobs:
   itch:
     name: Publication sur itch.io
     runs-on: ubuntu-latest
-    needs: [server, client, e2e, docker, secrets]
+    needs: [server, sqlc, client, e2e, docker, secrets]
     if: >-
       github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
       vars.ITCH_USER != '' && vars.ITCH_GAME != '' &&

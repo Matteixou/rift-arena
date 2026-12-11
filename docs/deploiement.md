@@ -3,8 +3,10 @@
 Le client va sur Vercel, sur itch.io, ou les deux ; le serveur va sur l'offre
 gratuite de Render ; le code et la CI sur GitHub. Vercel ne peut pas héberger le
 serveur : il coupe les connexions au bout de 5 minutes et ne garde pas un salon
-en mémoire pour tous ses joueurs. La base Neon n'est pas encore utile : le classement global
-n'est pas construit. Compter environ une heure la première fois.
+en mémoire pour tous ses joueurs. La base Neon garde le classement global ; elle
+est facultative et peut s'ajouter plus tard (étape 7) : sans elle, le jeu marche
+et l'accueil n'affiche pas de classement. Compter environ une heure la première
+fois.
 
 Ce qui est prêt dans le dépôt :
 
@@ -15,6 +17,8 @@ Ce qui est prêt dans le dépôt :
   client avec l'adresse du serveur et l'envoie sur itch.io avec butler, l'outil
   officiel d'itch.io. Cette étape reste inactive tant que l'étape 4 n'est pas
   faite.
+- Le serveur applique lui-même les migrations de la base à son démarrage : il
+  n'y a rien à lancer à la main chez Neon.
 - [`client/vercel.json`](../client/vercel.json) décrit le client pour Vercel :
   version de pnpm, construction et cache longue durée des fichiers.
 
@@ -31,6 +35,12 @@ Ce qui est prêt dans le dépôt :
 - **Si Render demande une carte** pour créer le service, s'arrêter là et passer
   au [plan B](#plan-b--le-serveur-sur-ton-pc).
 - **itch.io et GitHub :** gratuits pour un jeu gratuit et un dépôt public.
+- **Neon :** l'offre Free n'a pas de coût mensuel. Par projet : 1 Go de
+  stockage, 100 heures de calcul et 5 Go de transfert par mois. Un dépassement
+  suspend la base jusqu'au mois suivant, sans effacer les données ; le jeu
+  continue sans classement. Une manche de 10 joueurs pèse environ 1 Ko, et la
+  base s'endort après 5 min sans requête. Si Neon demande une carte à
+  l'inscription, s'arrêter là : le jeu n'a pas besoin du classement.
 - **Vercel :** l'offre Hobby est gratuite. Ne pas y ajouter de carte non plus.
   Elle inclut 100 Go de transfert par mois, soit des centaines de milliers de
   chargements du jeu (environ 120 Ko compressés). D'après sa documentation, un
@@ -73,9 +83,9 @@ git commit --amend --reset-author --no-edit
    git push -u origin main
    ```
 
-3. Onglet **Actions** : la CI doit passer au vert (Serveur Go, Client
-   TypeScript, Bout en bout, Image Docker, Secrets). « Publication sur itch.io »
-   apparaît comme ignorée : c'est normal à ce stade.
+3. Onglet **Actions** : la CI doit passer au vert (Serveur Go, Code SQL
+   généré à jour, Client TypeScript, Bout en bout, Image Docker, Secrets).
+   « Publication sur itch.io » apparaît comme ignorée : c'est normal à ce stade.
 
 ## 2. Render : le serveur
 
@@ -189,6 +199,30 @@ Dans **Edit game**, une fois le premier envoi arrivé :
    debug, ouvrir le cadre du jeu dans un nouvel onglet et ajouter `debug=1` à
    son adresse.
 
+## 7. Neon : le classement global (facultatif)
+
+1. S'inscrire sur [neon.com](https://neon.com), par exemple avec le compte
+   GitHub. Ne pas ajouter de moyen de paiement.
+2. Créer un projet `rift-arena`, dans la région **AWS Europe Central
+   (Frankfurt)**, la même que le serveur Render.
+3. **Connect** : copier la chaîne de connexion **directe**, celle dont l'hôte ne
+   contient pas `-pooler`. Le serveur prend un verrou de session pour appliquer
+   les migrations, ce que le pooler de Neon ne permet pas. La chaîne se colle
+   telle que Neon la donne, avec `sslmode=require&channel_binding=require`.
+4. Dans Render, service `rift-arena` → **Environment** : coller la chaîne dans
+   `DATABASE_URL` (Render l'a peut-être déjà demandée à la création du
+   Blueprint), puis enregistrer. Render redéploie. Cette valeur ne va jamais
+   dans le dépôt.
+5. Vérifier :
+   - les journaux Render montrent « base du classement prête » avec
+     `0001_init.sql` au premier démarrage, puis « serveur prêt » ;
+   - `https://rift-arena-xxxx.onrender.com/api/leaderboard` répond du JSON ;
+   - après une manche de 3 min avec au moins une élimination, l'accueil du jeu
+     affiche « Meilleurs scores ».
+6. Si le serveur ne démarre plus, les journaux disent « base du classement
+   injoignable » : vérifier la chaîne. Pour retirer le classement, supprimer
+   `DATABASE_URL` dans Render.
+
 ## Changer un réglage du serveur
 
 Pour un essai rapide, modifier la variable dans Render (**Environment**). Pour
@@ -234,6 +268,8 @@ change à chaque lancement du tunnel.
    cloudflared tunnel --url http://localhost:8080
    ```
 
+   Pour garder le classement, ajouter `-e "DATABASE_URL=<chaîne Neon>"`.
+
 5. Mettre l'adresse `https://xxxx.trycloudflare.com` affichée dans la variable
    GitHub `VITE_SERVER_URL`, puis **Actions → CI → Run workflow** pour
    republier le client.
@@ -254,6 +290,12 @@ change à chaque lancement du tunnel.
 - La construction du client sur les serveurs de Vercel : la même commande
   marche sur une copie propre du dépôt, mais pas encore chez Vercel.
 - L'adresse de production exacte que Vercel donnera au projet.
+- Le classement contre Neon : il a été testé avec PostgreSQL 17 dans Docker,
+  pas encore avec une vraie base Neon. Si Neon demande une carte à
+  l'inscription.
+- Si Render accepte `DATABASE_URL` vide à la création du Blueprint, et s'il
+  garde la valeur réglée dans **Environment** à chaque push : sa documentation
+  dit seulement qu'il ne demande ces variables qu'à la création.
 
 ## Sources
 
@@ -261,6 +303,12 @@ change à chaque lancement du tunnel.
 - [Vercel : gestionnaires de paquets](https://vercel.com/docs/package-managers)
 - [Vercel : offre Hobby](https://vercel.com/docs/plans/hobby)
 - [Vercel : WebSockets et leurs limites](https://vercel.com/docs/functions/websockets)
+
+- [Neon : offres et limites](https://neon.com/docs/introduction/plans)
+- [Neon : connexion directe ou pooler](https://neon.com/docs/connect/connection-pooling)
+- [Neon : mise en veille](https://neon.com/docs/introduction/scale-to-zero)
+- [Neon : connexion chiffrée](https://neon.com/docs/connect/connect-securely)
+- [Render : variables d'un Blueprint](https://render.com/docs/infrastructure-as-code)
 
 - [Render : offre gratuite](https://render.com/docs/free)
 - [Render : format de render.yaml](https://render.com/docs/blueprint-spec)

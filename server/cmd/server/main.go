@@ -4,6 +4,8 @@
 //
 //	PORT              port HTTP (8080)
 //	SHARED_DIR        dossier des fichiers partagés (../shared)
+//	DATABASE_URL      base PostgreSQL du classement (postgres://…) ; absente,
+//	                  le jeu tourne sans classement
 //	ALLOWED_ORIGINS   origines autorisées, séparées par des virgules (localhost:*,127.0.0.1:*)
 //	TRUST_PROXY       1 derrière Render ou un tunnel Cloudflare
 //	CLIENT_IP_HEADER  en-tête posé par le proxy avec l'adresse du client
@@ -28,8 +30,10 @@ import (
 	"time"
 
 	"riftarena/internal/assets"
+	"riftarena/internal/game"
 	"riftarena/internal/room"
 	"riftarena/internal/server"
+	"riftarena/internal/store"
 )
 
 func main() {
@@ -60,17 +64,41 @@ func run(log *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// Le classement : migrations appliquées avant d'accepter des joueurs. Une
+	// DATABASE_URL présente mais inutilisable arrête le serveur, pour qu'un
+	// mauvais réglage se voie au déploiement au lieu de perdre les scores.
+	var (
+		board      server.Leaderboard
+		writer     *store.Writer
+		onRoundEnd func(room.Result)
+	)
+	if url := strings.TrimSpace(os.Getenv("DATABASE_URL")); url != "" {
+		st, err := openStore(ctx, url, log)
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		board = st
+		writer = store.NewWriter(st, log)
+		onRoundEnd = func(res room.Result) { writer.Submit(matchOf(res)) }
+	} else {
+		log.Warn("DATABASE_URL absente : classement désactivé")
+	}
+
 	rooms := room.NewManager(ctx, room.ManagerConfig{
 		Rules:      rules,
 		Map:        arena,
 		MaxPlayers: 10,
 		MaxRooms:   maxRooms,
 		Logger:     log,
+		OnRoundEnd: onRoundEnd,
 	})
 	srv := &http.Server{
 		Addr: ":" + cmp.Or(os.Getenv("PORT"), "8080"),
 		Handler: server.New(server.Config{
 			Rooms:          rooms,
+			Leaderboard:    board,
 			AllowedOrigins: origins,
 			TrustProxy:     trustProxy,
 			ClientIPHeader: ipHeader,
@@ -94,10 +122,61 @@ func run(log *slog.Logger) error {
 	defer cancel()
 	err = srv.Shutdown(shutdownCtx)
 	rooms.Wait() // les salons ont reçu l'annulation de ctx et ferment leurs connexions
+	if writer != nil {
+		if werr := writer.Close(shutdownCtx); werr != nil {
+			log.Warn("classement : des manches n'ont pas pu être écrites avant l'arrêt", "err", werr)
+		}
+	}
 	if errors.Is(err, http.ErrServerClosed) {
 		err = nil
 	}
 	return err
+}
+
+// openStore se connecte à la base et applique les migrations. Il réessaie
+// pendant 30 s : une base qui dort (Neon) ou qui démarre (Docker) met quelques
+// secondes à répondre.
+func openStore(ctx context.Context, url string, log *slog.Logger) (*store.Store, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for {
+		st, err := store.Open(ctx, url)
+		if err == nil {
+			applied, err := st.Migrate(ctx)
+			if err != nil {
+				st.Close()
+				return nil, err
+			}
+			log.Info("base du classement prête", "migrations appliquées", applied)
+			return st, nil
+		}
+		log.Warn("base du classement injoignable, nouvel essai", "err", err)
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("base du classement injoignable après 30 s : %w", err)
+		case <-time.After(3 * time.Second):
+		}
+	}
+}
+
+// matchOf convertit une manche du salon en ligne de la base.
+func matchOf(res room.Result) store.Match {
+	m := store.Match{
+		Room:      res.Room,
+		Map:       res.Map,
+		StartedAt: res.StartedAt,
+		EndedAt:   res.EndedAt,
+		Seed:      res.Seed,
+		Scores:    make([]store.Score, len(res.Scores)),
+	}
+	for i, sc := range res.Scores {
+		m.Scores[i] = scoreOf(sc)
+	}
+	return m
+}
+
+func scoreOf(sc game.Score) store.Score {
+	return store.Score{Nickname: sc.Name, Kills: sc.Kills, Deaths: sc.Deaths}
 }
 
 func envInt(name string, def int) (int, error) {

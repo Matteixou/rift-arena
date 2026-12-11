@@ -60,6 +60,22 @@ type Config struct {
 	MaxPlayers  int
 	IdleTimeout time.Duration // fermeture après ce temps sans joueur (5 min par défaut)
 	Logger      *slog.Logger
+
+	// OnRoundEnd reçoit chaque manche terminée avec au moins un joueur, pour
+	// le classement. Il est appelé par la goroutine du salon : il ne doit
+	// jamais bloquer (store.Writer.Submit met en file et rend la main).
+	OnRoundEnd func(Result)
+}
+
+// Result est une manche terminée.
+type Result struct {
+	Room      string
+	Map       string
+	Round     uint32
+	Seed      uint64
+	StartedAt time.Time
+	EndedAt   time.Time
+	Scores    []game.Score // classement final, à ne pas modifier
 }
 
 // Room est un salon. Seule la goroutine de Run touche au monde et aux joueurs ;
@@ -80,6 +96,7 @@ type Room struct {
 	floodTicks int
 	kicks      []kick
 	scoreDirty bool
+	roundStart time.Time // heure de début de la manche en cours
 
 	// Mesures, lues par d'autres goroutines.
 	players  atomic.Int32
@@ -146,6 +163,7 @@ func New(cfg Config) *Room {
 		nextID:     1,
 		idleTicks:  max(1, int(math.Ceil(cfg.IdleTimeout.Seconds()*tickRate))),
 		floodTicks: int(floodDuration.Seconds() * tickRate),
+		roundStart: time.Now(), // le monde démarre sa première manche tout de suite
 	}
 }
 
@@ -349,8 +367,14 @@ func (r *Room) tick() bool {
 	// 3. Un snapshot par joueur, avec son dernier input appliqué.
 	r.broadcastSnapshot(events)
 	for _, e := range events {
-		if e.Kind == game.EventKill || e.Kind == game.EventRoundStart {
+		switch e.Kind {
+		case game.EventRoundEnd:
+			r.roundEnded(start)
+		case game.EventKill:
 			r.scoreDirty = true
+		case game.EventRoundStart:
+			r.scoreDirty = true
+			r.roundStart = start
 		}
 	}
 	r.flush()
@@ -366,6 +390,23 @@ func (r *Room) tick() bool {
 	}
 	r.emptyTicks++
 	return r.emptyTicks < r.idleTicks
+}
+
+// roundEnded transmet la manche qui vient de finir, si elle avait des joueurs.
+func (r *Room) roundEnded(now time.Time) {
+	res := r.world.LastRound()
+	if r.cfg.OnRoundEnd == nil || len(res.Scores) == 0 {
+		return
+	}
+	r.cfg.OnRoundEnd(Result{
+		Room:      r.cfg.Code,
+		Map:       r.cfg.Map.ID,
+		Round:     res.Round,
+		Seed:      res.Seed,
+		StartedAt: r.roundStart,
+		EndedAt:   now,
+		Scores:    res.Scores,
+	})
 }
 
 func (r *Room) broadcastSnapshot(events []game.Event) {

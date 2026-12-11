@@ -206,7 +206,9 @@ describe.skipIf(!server)('partie en ligne contre un vrai serveur', () => {
     expect(bruno.game.killerName).toBeNull(); // remis à zéro à la réapparition
     expect(alice.game.inputsSent).toBeGreaterThan(100);
     expect(alice.game.predictor.corrections).toBe(0);
-    expect(alice.game.ping).toBeGreaterThanOrEqual(150);
+    // DelayLine livre chaque message jusqu'à 1 ms en avance (tolérance des
+    // minuteurs), soit 2 ms sur un aller-retour : 149 ms vus sur la CI GitHub.
+    expect(alice.game.ping).toBeGreaterThanOrEqual(150 - 2);
 
     // Rembobinage demandé : retard d'interpolation (100 ms), plus la latence.
     const fast = median(bruno.rewinds);

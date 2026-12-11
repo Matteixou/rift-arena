@@ -1,0 +1,17 @@
+# Génère internal/store/db à partir des migrations et des requêtes :
+#   sqlc generate   (depuis server/ ; commande exacte dans le README)
+version: "2"
+sql:
+  - engine: postgresql
+    schema: migrations
+    queries: internal/store/queries.sql
+    gen:
+      go:
+        package: db
+        out: internal/store/db
+        sql_package: pgx/v5
+        overrides:
+          - db_type: timestamptz
+            go_type: time.Time
+          - db_type: date
+            go_type: time.Time

@@ -116,6 +116,11 @@ export class Lobby {
     this.play.disabled = false;
   }
 
+  /** Ajoute un bloc en bas de l'accueil (le classement global). */
+  attach(node: HTMLElement): void {
+    this.root.append(node);
+  }
+
   hide(): void {
     this.root.hidden = true;
     this.error.textContent = '';

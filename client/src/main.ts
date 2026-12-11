@@ -5,12 +5,20 @@ import { type GameMap, parseTiledMap } from './game/map';
 import { FIXED_SCALE, moveParams, RULES } from './game/rules';
 import { Controls, movementKeyLabels } from './input/controls';
 import { LOCAL_PLAYER_ID, LocalGame } from './local/localGame';
-import { ApiError, createRoom, ROOM_CODE_PATTERN, serverUrl, waitForServer } from './net/api';
+import {
+  ApiError,
+  createRoom,
+  fetchLeaderboard,
+  ROOM_CODE_PATTERN,
+  serverUrl,
+  waitForServer,
+} from './net/api';
 import { NAME_PATTERN } from './net/protocol';
 import { conditionsFromQuery } from './net/socket';
 import { startSession } from './online/session';
 import { Scene } from './render/scene';
 import { Hud } from './ui/hud';
+import { LeaderboardPanel } from './ui/leaderboard';
 import { closeMessage, Lobby } from './ui/lobby';
 
 const NAME_KEY = 'rift-arena:pseudo';
@@ -40,6 +48,9 @@ async function startOnline(
     lobby.setWaking(true);
   });
   lobby.setReady(roomCode);
+  const leaderboard = new LeaderboardPanel((period) => fetchLeaderboard(server, period));
+  lobby.attach(leaderboard.root);
+  void leaderboard.refresh();
 
   const setRoom = (code: string | null): void => {
     roomCode = code;
@@ -87,6 +98,7 @@ async function startOnline(
           const { text, offerNewRoom } = closeMessage(closeCode);
           lobby.setReady(roomCode);
           lobby.showError(text, offerNewRoom);
+          void leaderboard.refresh();
         },
       });
     })();

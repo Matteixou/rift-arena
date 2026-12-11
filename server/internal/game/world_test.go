@@ -93,9 +93,16 @@ func TestRoundLifecycle(t *testing.T) {
 	w.damage(b, a, 100)
 	w.DrainEvents()
 
+	if w.LastRound().Round != 0 {
+		t.Fatal("aucune manche terminée : résultat vide attendu")
+	}
+	seed1 := w.RoundSeed()
 	idle(w, seconds(w, 1))
 	if w.Phase() != PhaseIntermission || countEvents(w.DrainEvents(), EventRoundEnd) != 1 {
 		t.Fatalf("fin de manche attendue après 1 s (phase %d)", w.Phase())
+	}
+	if r := w.LastRound(); r.Round != 1 || r.Seed != seed1 || len(r.Scores) != 2 || r.Scores[0].Kills != 1 {
+		t.Fatalf("résultat de la manche 1 : %+v", r)
 	}
 	if top := w.Scoreboard()[0]; top.ID != 1 || top.Kills != 1 {
 		t.Fatalf("classement : %+v", w.Scoreboard())
@@ -131,13 +138,19 @@ func TestRoundLifecycle(t *testing.T) {
 
 func TestRoundWithoutIntermission(t *testing.T) {
 	w := shortRounds(t, 1, 0)
-	addReady(t, w, 1, 100, 100)
+	a := addReady(t, w, 1, 100, 100)
+	a.Kills = 4
+	seed := w.RoundSeed()
 	w.DrainEvents()
 	idle(w, seconds(w, 1))
 	ev := w.DrainEvents()
 	if w.Phase() != PhasePlaying || w.Round() != 2 ||
 		countEvents(ev, EventRoundEnd) != 1 || countEvents(ev, EventRoundStart) != 1 {
 		t.Fatalf("enchaînement direct attendu : manche %d, %+v", w.Round(), ev)
+	}
+	// Les scores sont déjà remis à zéro, mais le résultat de la manche 1 reste.
+	if r := w.LastRound(); a.Kills != 0 || r.Round != 1 || r.Seed != seed || r.Scores[0].Kills != 4 {
+		t.Fatalf("résultat figé à la fin de manche attendu : %+v", r)
 	}
 }
 

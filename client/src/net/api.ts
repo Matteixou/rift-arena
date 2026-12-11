@@ -97,3 +97,82 @@ export async function fetchServerMetrics(
     return null;
   }
 }
+
+/** Période du classement global : le jour (UTC) ou les 7 derniers jours. */
+export type LeaderboardPeriod = 'day' | 'week';
+
+/** Une ligne du classement : la meilleure manche d'un pseudo sur la période. */
+export interface LeaderboardEntry {
+  rank: number;
+  nickname: string;
+  kills: number;
+  deaths: number;
+  /** Jour de cette manche, AAAA-MM-JJ (UTC). */
+  day: string;
+}
+
+/** Réponse de GET /api/leaderboard. */
+export interface Leaderboard {
+  period: LeaderboardPeriod;
+  from: string;
+  to: string;
+  entries: LeaderboardEntry[];
+}
+
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+function isCount(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0;
+}
+
+/** Vérifie la forme de la réponse de /api/leaderboard. */
+export function parseLeaderboard(data: unknown): Leaderboard | null {
+  if (typeof data !== 'object' || data === null) return null;
+  const d = data as Record<string, unknown>;
+  if (d.period !== 'day' && d.period !== 'week') return null;
+  if (typeof d.from !== 'string' || !DAY_PATTERN.test(d.from)) return null;
+  if (typeof d.to !== 'string' || !DAY_PATTERN.test(d.to)) return null;
+  if (!Array.isArray(d.entries)) return null;
+  const entries: LeaderboardEntry[] = [];
+  for (const raw of d.entries as unknown[]) {
+    if (typeof raw !== 'object' || raw === null) return null;
+    const e = raw as Record<string, unknown>;
+    if (
+      !isCount(e.rank) ||
+      typeof e.nickname !== 'string' ||
+      !isCount(e.kills) ||
+      !isCount(e.deaths) ||
+      typeof e.day !== 'string' ||
+      !DAY_PATTERN.test(e.day)
+    ) {
+      return null;
+    }
+    entries.push({
+      rank: e.rank,
+      nickname: e.nickname,
+      kills: e.kills,
+      deaths: e.deaths,
+      day: e.day,
+    });
+  }
+  return { period: d.period, from: d.from, to: d.to, entries };
+}
+
+/**
+ * Classement global, ou null si le serveur n'en a pas (lancé sans base) ou
+ * ne répond pas : l'accueil le cache alors.
+ */
+export async function fetchLeaderboard(
+  server: string,
+  period: LeaderboardPeriod,
+  signal?: AbortSignal,
+): Promise<Leaderboard | null> {
+  try {
+    const res = await fetch(`${server}/api/leaderboard?period=${period}`, {
+      signal: signal ?? AbortSignal.timeout(10_000),
+    });
+    return res.ok ? parseLeaderboard(await res.json()) : null;
+  } catch {
+    return null;
+  }
+}

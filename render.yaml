@@ -36,3 +36,9 @@ services:
       # (3 onglets sur le PC, puis un téléphone en données mobiles).
       - key: CLIENT_IP_HEADER
         value: True-Client-IP
+      # Base du classement global (Neon), facultative : la chaîne de connexion
+      # directe, secrète, ne s'écrit jamais ici. Render la demande seulement à
+      # la création du Blueprint ; ensuite, elle se règle dans Environment.
+      # Absente, le jeu tourne sans classement. Guide : docs/deploiement.md.
+      - key: DATABASE_URL
+        sync: false

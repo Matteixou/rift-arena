@@ -29,6 +29,10 @@ import (
 type Config struct {
 	Rooms *room.Manager
 
+	// Leaderboard lit le classement global (GET /api/leaderboard). Nil : le
+	// serveur tourne sans base, et ce point d'entrée répond 503.
+	Leaderboard Leaderboard
+
 	// AllowedOrigins liste les origines autorisées pour le WebSocket et les
 	// appels HTTP depuis un autre domaine, sous forme de motifs d'hôte
 	// (« localhost:* », « html.itch.zone ») ; un motif qui contient « :// »
@@ -52,13 +56,14 @@ type Config struct {
 	JoinTimeout         time.Duration // délai pour envoyer Join, 5 s par défaut
 	WriteTimeout        time.Duration // délai d'écriture d'un message, 5 s par défaut
 	Logger              *slog.Logger
-	Now                 func() time.Time // horloge du limiteur, injectable pour les tests
+	Now                 func() time.Time // horloge du limiteur et du classement, injectable pour les tests
 }
 
 type handler struct {
 	cfg     Config
 	conns   connLimiter
 	creates rateLimiter
+	board   boardCache
 
 	missingIPHeader sync.Once // signale une seule fois un ClientIPHeader absent
 }
@@ -83,6 +88,7 @@ func New(cfg Config) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.healthz)
 	mux.HandleFunc("POST /api/rooms", h.createRoom)
+	mux.HandleFunc("GET /api/leaderboard", h.leaderboard)
 	mux.HandleFunc("GET /debug/metrics", h.metrics)
 	mux.HandleFunc("GET /ws", h.serveWS)
 	return h.cors(mux)

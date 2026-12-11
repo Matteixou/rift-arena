@@ -43,6 +43,7 @@ type ManagerConfig struct {
 	MaxRooms    int           // salons ouverts en même temps
 	IdleTimeout time.Duration // voir Config.IdleTimeout
 	Logger      *slog.Logger
+	OnRoundEnd  func(Result) // voir Config.OnRoundEnd
 }
 
 // Manager crée les salons et les retrouve par leur code.
@@ -86,6 +87,7 @@ func (m *Manager) Create() (*Room, error) {
 		MaxPlayers:  m.cfg.MaxPlayers,
 		IdleTimeout: m.cfg.IdleTimeout,
 		Logger:      m.cfg.Logger,
+		OnRoundEnd:  m.cfg.OnRoundEnd,
 	})
 	m.rooms[code] = r
 	m.wg.Add(1)

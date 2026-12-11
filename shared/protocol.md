@@ -253,3 +253,28 @@ Chaque connexion a une file d'envoi de 64 messages. Snapshot et Pong ne sont mis
 en file que si elle est à moitié vide : un client lent perd des snapshots (le
 suivant les remplace) mais jamais l'ordre. Welcome et Score doivent passer : si
 la file est pleine, le client est coupé (4005).
+
+## Classement global (HTTP)
+
+`GET /api/leaderboard?period=day|week` (`day` par défaut) rend la meilleure
+manche de chaque pseudo, au plus 10 lignes, sur le jour UTC en cours ou sur les
+7 derniers jours, aujourd'hui compris :
+
+```json
+{
+  "period": "week",
+  "from": "2026-12-05",
+  "to": "2026-12-11",
+  "entries": [{ "rank": 1, "nickname": "Alice", "kills": 7, "deaths": 2, "day": "2026-12-09" }]
+}
+```
+
+- Ordre : le plus d'éliminations, puis le moins de morts, puis la manche la plus
+  ancienne. Les manches sans élimination n'y figurent pas.
+- La réponse est gardée 30 s en mémoire par le serveur, et envoyée avec
+  `Cache-Control: public, max-age=30`.
+- `400` pour une autre période ; `503` si le serveur tourne sans base ou si la
+  base ne répond pas : le client cache alors le classement.
+- Lecture seule : toute autre méthode reçoit `405`. Seul le serveur écrit les
+  scores, à la fin de chaque manche.
+- Les pseudos sont du texte brut, à afficher sans interpréter de HTML.

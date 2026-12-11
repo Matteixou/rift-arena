@@ -6,11 +6,13 @@ le temps réel et le netcode (prédiction, interpolation, compensation de lag).
 
 ## État
 
-**Étape 3 : page de debug et compensation de lag.** Le serveur Go fait tourner
+**Étape 4 : classement global.** Le serveur Go fait tourner
 les salons à 30 ticks/s ; le client se connecte en WebSocket, prédit ses propres
 déplacements, interpole les autres joueurs, et le serveur juge chaque tir sur
 ce que le tireur voyait. On peut créer un salon, partager son lien, jouer une
 manche de 3 min avec score et réapparition, et tout observer avec `?debug=1`.
+Chaque manche terminée est enregistrée dans PostgreSQL, et l'accueil affiche
+les meilleurs scores du jour et de la semaine.
 Les choix du netcode sont expliqués dans [`docs/netcode.md`](docs/netcode.md). Le cahier des charges est dans
 [`docs/cahier-des-charges.md`](docs/cahier-des-charges.md).
 
@@ -21,7 +23,7 @@ Les choix du netcode sont expliqués dans [`docs/netcode.md`](docs/netcode.md). 
       TypeScript vérifiés sur les mêmes fichiers de référence.
 - [x] Salon : une goroutine par salon, tick fixe, 10 joueurs max, fermeture après
       5 min vide, pseudos uniques et filtrés.
-- [x] Serveur HTTP : `/healthz`, `POST /api/rooms`, `/ws`, `/debug/metrics`
+- [x] Serveur HTTP : `/healthz`, `POST /api/rooms`, `GET /api/leaderboard`, `/ws`, `/debug/metrics`
       (temps de tick, octets envoyés, mémoire). Origine vérifiée, 3 connexions et
       5 créations de salon par minute et par IP.
 - [x] Client : salon par lien, pseudo, prédiction et réconciliation,
@@ -38,13 +40,19 @@ Les choix du netcode sont expliqués dans [`docs/netcode.md`](docs/netcode.md). 
       serveur rembobine les cibles à cet instant (1 s d'historique, plafond de
       400 ms), au dixième près de ce que le client affichait.
 - [x] Bots Go (`cmd/bot`) : adversaires pour tester seul, et test de charge.
-- [x] Image Docker du serveur : 17 Mo.
+- [x] Classement global (cahier des charges, section 7) : à la fin de chaque
+      manche, le serveur écrit la manche et les scores dans une transaction,
+      depuis une file d'arrière-plan qui ne fait jamais attendre le salon.
+      `GET /api/leaderboard?period=day|week` en lecture seule, gardé 30 s en
+      mémoire ; l'accueil affiche la meilleure manche de chaque pseudo.
+      Migrations goose appliquées au démarrage, requêtes typées par sqlc, pgx.
+      Facultatif : sans `DATABASE_URL`, le jeu tourne sans classement.
+- [x] Image Docker du serveur : 24 Mo.
 - [x] Déploiement préparé, pas encore en ligne : [`render.yaml`](render.yaml)
       pour le serveur, [`client/vercel.json`](client/vercel.json) pour le
       client, publication sur itch.io dans la CI, guide pas à pas dans
       [`docs/deploiement.md`](docs/deploiement.md).
-- [ ] Étapes suivantes : mise en ligne, reconnexion, classement en base,
-      Playwright.
+- [ ] Étapes suivantes : mise en ligne, reconnexion, Playwright.
 
 ### Mesures
 
@@ -135,6 +143,12 @@ go test -run XXX -bench Tick ./internal/game       # coût d'un tick à 10 joueu
 go test ./internal/game -run Golden -update        # régénérer les références du déplacement et du rembobinage
 go test ./internal/protocol -run Golden -update    # régénérer la référence du protocole
 
+# Tests du classement : ignorés sans base de test. Base jetable dans Docker :
+docker run -d --name rift-pg -p 5440:5432 -e POSTGRES_USER=rift -e POSTGRES_PASSWORD=rift -e POSTGRES_DB=rift postgres:17-alpine
+RIFT_TEST_DATABASE_URL="postgres://rift:rift@localhost:5440/rift?sslmode=disable" go test ./internal/store
+# Après une modification de internal/store/queries.sql ou de migrations/ (cgo requis)
+go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate
+
 # Client
 cd client
 pnpm test                                          # Vitest, dont les tests croisés Go = TS
@@ -154,8 +168,9 @@ node scripts/gen-map.mjs
 ### Variables d'environnement du serveur
 
 Documentées dans [`.env.example`](.env.example) : `PORT`, `SHARED_DIR`,
-`ALLOWED_ORIGINS`, `TRUST_PROXY`, `CLIENT_IP_HEADER`, `MAX_CONNS_PER_IP`,
-`MAX_ROOMS`. Les valeurs de production sont dans [`render.yaml`](render.yaml).
+`DATABASE_URL`, `ALLOWED_ORIGINS`, `TRUST_PROXY`, `CLIENT_IP_HEADER`,
+`MAX_CONNS_PER_IP`, `MAX_ROOMS`. Les valeurs de production sont dans
+[`render.yaml`](render.yaml), sauf `DATABASE_URL`, secrète, réglée dans Render.
 
 ## Structure
 
@@ -166,8 +181,10 @@ server/                 Go
   internal/game/        simulation pure : monde, déplacement, armes, rembobinage (aucune I/O)
   internal/protocol/    codec binaire (aucune I/O)
   internal/room/        salon : boucle à tick fixe, joueurs connectés, gestion des salons
-  internal/server/      HTTP et WebSocket, limites par IP
+  internal/server/      HTTP et WebSocket, limites par IP, classement en lecture seule
+  internal/store/       PostgreSQL : écriture des manches, classement (requêtes sqlc dans db/)
   internal/assets/      lecture des fichiers partagés
+  migrations/           schéma de la base (goose), embarqué dans le binaire
 client/                 TypeScript + Vite + PixiJS
   src/game/             port TS du déplacement, carte, règles (sans hasard ni horloge)
   src/net/              codec, socket et latence simulée, prédiction, interpolation, API
@@ -175,7 +192,7 @@ client/                 TypeScript + Vite + PixiJS
   src/input/            clavier et souris
   src/local/            boucle à pas fixe de l'aperçu local
   src/render/           PixiJS : carte, joueurs, caméra
-  src/ui/               salon, HUD, page de debug
+  src/ui/               salon, classement, HUD, page de debug
   src/e2e/              test de bout en bout contre un vrai serveur
 shared/                 partagé client/serveur
   config.json           règles : joueur, manche, armes, plafond de rembobinage
@@ -234,6 +251,19 @@ que je changerais en V2 sont dans [`docs/netcode.md`](docs/netcode.md).
   charges). À 150 ms de ping, le client demande environ 290 ms : avec 200 ms,
   41 % des balles touchaient une cible mobile, 71 % avec 400 ms. Mesures dans
   [`docs/netcode.md`](docs/netcode.md).
+- **Classement : la meilleure manche de chaque pseudo.** Le cahier des charges
+  veut « un score par pseudo et par jour », mais son schéma garde une ligne par
+  manche (clé `match_id, nickname`). Toutes les manches sont donc enregistrées
+  (avec leur graine, pour les rejouer), et c'est la requête du classement qui
+  ne retient que la meilleure de chaque pseudo sur la période : le plus
+  d'éliminations, puis le moins de morts. Les manches sans élimination n'y
+  figurent pas. Les jours sont en UTC.
+- **Une base mal réglée arrête le serveur.** Sans `DATABASE_URL`, le jeu tourne
+  sans classement. Avec une `DATABASE_URL` injoignable pendant 30 s, le serveur
+  refuse de démarrer : un mauvais réglage se voit au déploiement au lieu de
+  perdre les scores en silence. Une coupure de la base pendant une partie ne
+  gêne pas le jeu : les manches sont réessayées puis perdues, et l'accueil
+  cache le classement.
 - **Tir instantané (hitscan).** Les balles ne sont pas des entités ; le client
   dessine les traînées à partir des événements de tir. Les caisses arrêtent les
   joueurs mais pas les balles.

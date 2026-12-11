@@ -87,6 +87,7 @@ type World struct {
 	events    []Event
 	lives     uint32      // apparitions depuis la création du monde
 	history   []histEntry // fin des derniers ticks, pour la compensation de lag
+	lastRound RoundResult // résultat de la dernière manche terminée
 }
 
 // ErrPlayerExists est rendue par AddPlayer quand l'identifiant est déjà pris.
@@ -195,6 +196,19 @@ func (w *World) Scoreboard() []Score {
 	return out
 }
 
+// RoundResult est le résultat d'une manche terminée.
+type RoundResult struct {
+	Round  uint32  // numéro de la manche, à partir de 1
+	Seed   uint64  // graine de la manche : avec les inputs, elle suffit à la rejouer
+	Scores []Score // classement final, jamais modifié après sa création
+}
+
+// LastRound rend le résultat de la dernière manche terminée (Round vaut 0 tant
+// qu'aucune ne l'est). Il est figé à l'événement EventRoundEnd : la manche
+// suivante peut démarrer dans le même pas si l'entracte est nul, et remettre
+// les scores à zéro avant que l'appelant ne les lise.
+func (w *World) LastRound() RoundResult { return w.lastRound }
+
 // DrainEvents rend les événements produits depuis le dernier appel et les oublie.
 func (w *World) DrainEvents() []Event {
 	ev := w.events
@@ -259,6 +273,7 @@ func (w *World) advancePhase(dt float64) {
 	case PhasePlaying:
 		w.phase = PhaseIntermission
 		w.phaseLeft = w.rules.Round.Intermission
+		w.lastRound = RoundResult{Round: w.round, Seed: w.roundSeed, Scores: w.Scoreboard()}
 		w.emit(Event{Kind: EventRoundEnd})
 		if w.phaseLeft <= epsilon {
 			w.startRound()
@@ -407,7 +422,8 @@ func (w *World) Clone() *World {
 }
 
 // Hash rend l'empreinte SHA-256 de tout l'état simulé. Deux mondes de même
-// empreinte se comporteront à l'identique pour les mêmes inputs.
+// empreinte se comporteront à l'identique pour les mêmes inputs. Le résultat
+// de la dernière manche n'y entre pas : il ne change rien à la suite.
 func (w *World) Hash() []byte {
 	b := make([]byte, 0, 64+len(w.players)*128)
 	b = binary.LittleEndian.AppendUint32(b, w.tick)

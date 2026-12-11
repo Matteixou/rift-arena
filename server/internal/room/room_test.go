@@ -386,6 +386,44 @@ func TestScoreSentOnNewRound(t *testing.T) {
 	}
 }
 
+func TestRoundResultsReported(t *testing.T) {
+	var got []Result
+	r := newRoom(t, func(c *Config) {
+		rules := *c.Rules
+		rules.Round.Duration = 0.1
+		rules.Round.Intermission = 0 // la manche suivante démarre dans le même tick
+		c.Rules = &rules
+		c.OnRoundEnd = func(res Result) { got = append(got, res) }
+	})
+	join(t, r, "Alice")
+	join(t, r, "Bruno")
+	for range 4 {
+		r.tick()
+	}
+	if len(got) != 1 {
+		t.Fatalf("%d manches reçues, 1 attendue", len(got))
+	}
+	res := got[0]
+	if res.Room != "test42" || res.Map != r.cfg.Map.ID || res.Round != 1 || res.Seed != 1 ||
+		len(res.Scores) != 2 || res.Scores[0].Name != "Alice" || res.Scores[1].Name != "Bruno" {
+		t.Fatalf("manche : %+v", res)
+	}
+	if res.StartedAt.IsZero() || res.EndedAt.Before(res.StartedAt) {
+		t.Fatalf("horaires : %v → %v", res.StartedAt, res.EndedAt)
+	}
+
+	// Un salon vide ne transmet rien.
+	for _, mb := range r.members {
+		r.handle(leaveMsg{mb.s})
+	}
+	for range 4 {
+		r.tick()
+	}
+	if len(got) != 1 {
+		t.Fatalf("manche vide transmise : %+v", got[1:])
+	}
+}
+
 func TestIdleRoomCloses(t *testing.T) {
 	r := newRoom(t, func(c *Config) { c.IdleTimeout = 100 * time.Millisecond })
 	if r.idleTicks != 3 {
