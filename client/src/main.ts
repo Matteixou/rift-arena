@@ -1,9 +1,10 @@
 import arena from '@shared/maps/arena.json';
 import './style.css';
+import { SoundBoard } from './audio/soundBoard';
 import { radiansToAngle } from './game/angle';
 import { type GameMap, parseTiledMap } from './game/map';
 import { FIXED_SCALE, moveParams, RULES } from './game/rules';
-import { Controls, movementKeyLabels } from './input/controls';
+import { Controls, keyboardLayout, movementKeyLabels } from './input/controls';
 import { LOCAL_PLAYER_ID, LocalGame } from './local/localGame';
 import {
   ApiError,
@@ -17,9 +18,11 @@ import { NAME_PATTERN } from './net/protocol';
 import { conditionsFromQuery } from './net/socket';
 import { startSession } from './online/session';
 import { Scene } from './render/scene';
+import { type KeyBindings, loadSettings, saveSettings } from './settings';
 import { Hud } from './ui/hud';
 import { LeaderboardPanel } from './ui/leaderboard';
 import { closeMessage, Lobby } from './ui/lobby';
+import { SettingsPanel } from './ui/settings';
 
 const NAME_KEY = 'rift-arena:pseudo';
 
@@ -38,6 +41,10 @@ async function startOnline(
   const requested = params.get('salon');
   let roomCode = requested && ROOM_CODE_PATTERN.test(requested) ? requested : null;
   const lobby = new Lobby(host, savedName());
+  const { sounds, panel, keys } = setupSettings(host);
+  lobby.onSettings = () => {
+    panel.open();
+  };
   const scene = await Scene.create(host, map, RULES.player.maxHealth);
   scene.follow(
     (map.width * (map.tileSize / FIXED_SCALE)) / 2,
@@ -91,6 +98,9 @@ async function startOnline(
         predict: params.get('predict') !== '0',
         debug: params.get('debug') === '1',
         roomLink: location.href,
+        sounds,
+        keys,
+        settings: panel,
         onStart: () => {
           lobby.hide();
         },
@@ -103,6 +113,38 @@ async function startOnline(
       });
     })();
   };
+}
+
+/**
+ * Réglages enregistrés, bruitages et fenêtre des réglages. Le son n'est créé
+ * qu'au premier clic ou à la première touche : les navigateurs l'exigent.
+ */
+function setupSettings(host: HTMLElement): {
+  sounds: SoundBoard;
+  panel: SettingsPanel;
+  keys: () => KeyBindings;
+} {
+  let settings = loadSettings();
+  const sounds = new SoundBoard(settings.volume);
+  const unlock = (): void => {
+    sounds.unlock();
+  };
+  window.addEventListener('pointerdown', unlock, { capture: true });
+  window.addEventListener('keydown', unlock, { capture: true });
+  const panel = new SettingsPanel(settings);
+  host.append(panel.root);
+  void keyboardLayout().then((layout) => {
+    panel.setLayout(layout);
+  });
+  panel.onChange = (s) => {
+    settings = s;
+    sounds.setVolume(s.volume);
+    saveSettings(s);
+  };
+  panel.onPreview = () => {
+    sounds.play('pistol');
+  };
+  return { sounds, panel, keys: () => settings.keys };
 }
 
 /** Aperçu local, sans serveur (?local=1) : le déplacement est le vrai. */

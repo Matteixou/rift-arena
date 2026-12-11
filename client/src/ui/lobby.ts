@@ -10,6 +10,8 @@ export class Lobby {
   onPlay: (name: string) => void = () => undefined;
   /** Appelé quand le joueur demande un nouveau salon. */
   onNewRoom: () => void = () => undefined;
+  /** Appelé quand le joueur ouvre les réglages. */
+  onSettings: () => void = () => undefined;
 
   private readonly root: HTMLElement;
   private readonly status: HTMLElement;
@@ -66,6 +68,12 @@ export class Lobby {
       this.onNewRoom();
     });
 
+    const settings = el('button', 'lobby-secondary', 'Réglages');
+    settings.type = 'button';
+    settings.addEventListener('click', () => {
+      this.onSettings();
+    });
+
     this.root.append(
       title,
       tagline,
@@ -74,6 +82,7 @@ export class Lobby {
       this.form,
       this.error,
       this.newRoom,
+      settings,
     );
     host.appendChild(this.root);
     this.setWaking(false);

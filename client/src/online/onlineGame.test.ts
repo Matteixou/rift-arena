@@ -11,6 +11,7 @@ import {
   type PlayerState,
   type Snapshot,
 } from '../net/protocol';
+import type { SoundName } from '../audio/sounds';
 import { OnlineGame } from './onlineGame';
 
 const map = asciiMap(
@@ -81,6 +82,23 @@ function snapshot(tick: number, extra: Partial<Snapshot> = {}): Snapshot {
 }
 
 const idle = () => ({ buttons: 0, angle: 0, weapon: 0 });
+
+/** Lecteur qui note les sons demandés, sans WebAudio. */
+function listen(game: OnlineGame) {
+  const played: { name: SoundName; at?: { dx: number; dy: number } }[] = [];
+  game.sounds = {
+    play: (name, at) => {
+      played.push(at ? { name, at } : { name });
+    },
+  };
+  return {
+    played,
+    names: () => played.map((p) => p.name),
+    clear: () => {
+      played.length = 0;
+    },
+  };
+}
 
 describe('OnlineGame', () => {
   it('n’envoie rien avant Welcome, puis 60 inputs par seconde', () => {
@@ -280,5 +298,122 @@ describe('OnlineGame', () => {
     game.handle({ type: 'pong', clientTime, tick: 3 });
     expect(game.ping).toBe(42);
     expect(game.remotePlayers().map((p) => p.id)).toEqual([2]);
+  });
+
+  describe('bruitages', () => {
+    const fire = () => ({ buttons: Button.Fire, angle: 0, weapon: 0 });
+
+    it('joue son propre tir au tir prédit, et un clic chargeur vide une fois par pression', () => {
+      const { game } = setup();
+      const sound = listen(game);
+      game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
+      game.handle(snapshot(1));
+      game.update(FRAME, fire);
+      expect(sound.names()).toEqual(['pistol']);
+      // Le Shot du serveur pour son propre tir ne rejoue rien.
+      game.handle(snapshot(2, { events: [event(EventKind.Shot, { actor: 1 })] }));
+      for (let t = 3; t <= 6; t++) {
+        game.handle(snapshot(t));
+        game.update(1000 / 30, idle);
+      }
+      expect(sound.names()).toEqual(['pistol']);
+
+      sound.clear();
+      game.handle(snapshot(7, { ammo: 0 }));
+      game.update(FRAME, fire);
+      game.update(FRAME, fire); // maintenu : pas de second clic
+      game.update(FRAME, idle);
+      game.update(FRAME, fire);
+      expect(sound.names()).toEqual(['empty', 'empty']);
+    });
+
+    it('place les tirs des autres selon leur position', () => {
+      const { game } = setup();
+      const sound = listen(game);
+      game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
+      game.handle(snapshot(1));
+      game.update(0, idle);
+      game.handle(snapshot(2, { events: [event(EventKind.Shot, { actor: 2, weapon: 2 })] }));
+      for (let t = 3; t <= 6; t++) {
+        game.handle(snapshot(t));
+        game.update(1000 / 30, idle);
+      }
+      expect(sound.played).toHaveLength(1);
+      expect(sound.played[0]?.name).toBe('shotgun');
+      // Joueur 2 à x = 2400 (240 unités), joueur local à 720 (72 unités) : à droite.
+      expect(sound.played[0]?.at?.dx).toBeCloseTo(240 - 72);
+      expect(sound.played[0]?.at?.dy).toBeCloseTo(0);
+    });
+
+    it('suit touches, éliminations, rechargement, réapparition et manches', () => {
+      const { game } = setup();
+      const sound = listen(game);
+      game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
+      game.handle(snapshot(1));
+      game.handle(
+        snapshot(2, {
+          events: [
+            event(EventKind.Hit, { actor: 1, target: 2, damage: 20 }),
+            event(EventKind.Kill, { actor: 1, target: 2 }),
+          ],
+        }),
+      );
+      expect(sound.names()).toEqual(['hit', 'kill']);
+
+      sound.clear();
+      game.handle(snapshot(3, { players: [player(1, { flags: Flag.Reloading }), player(2)] }));
+      game.handle(snapshot(4, { players: [player(1, { flags: Flag.Reloading }), player(2)] }));
+      expect(sound.names()).toEqual(['reload']);
+
+      sound.clear();
+      game.handle(
+        snapshot(5, {
+          players: [player(1, { flags: Flag.Dead, health: 0 }), player(2)],
+          events: [
+            event(EventKind.Hit, { actor: 2, target: 1, damage: 20 }),
+            event(EventKind.Kill, { actor: 2, target: 1 }),
+          ],
+        }),
+      );
+      expect(sound.names()).toEqual(['hurt', 'death']);
+
+      sound.clear();
+      game.handle(snapshot(6, { players: [player(1, { flags: Flag.Protected }), player(2)] }));
+      expect(sound.names()).toEqual(['respawn']);
+
+      sound.clear();
+      game.handle(snapshot(7, { events: [event(EventKind.RoundEnd)] }));
+      game.handle(snapshot(8, { players: [player(1, { flags: Flag.Dead }), player(2)] }));
+      game.handle(snapshot(9, { events: [event(EventKind.RoundStart)] }));
+      // Tout le monde réapparaît au début de manche : l'arpège suffit.
+      expect(sound.names()).toEqual(['roundEnd', 'roundStart']);
+    });
+
+    it('ne superpose pas le même son dans un snapshot', () => {
+      const { game } = setup();
+      const sound = listen(game);
+      game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
+      game.handle(snapshot(1, { players: [player(1), player(2), player(3)] }));
+      game.handle(
+        snapshot(2, {
+          players: [player(1), player(2), player(3)],
+          events: [
+            event(EventKind.Hit, { actor: 2, target: 1, damage: 20 }),
+            event(EventKind.Hit, { actor: 3, target: 1, damage: 20 }),
+            event(EventKind.Hit, { actor: 1, target: 2, damage: 20 }),
+            event(EventKind.Hit, { actor: 1, target: 3, damage: 20 }),
+          ],
+        }),
+      );
+      expect(sound.names()).toEqual(['hurt', 'hit']);
+      sound.clear();
+      game.handle(
+        snapshot(3, {
+          players: [player(1), player(2), player(3)],
+          events: [event(EventKind.Hit, { actor: 2, target: 1, damage: 20 })],
+        }),
+      );
+      expect(sound.names()).toEqual(['hurt']); // snapshot suivant : rejoué
+    });
   });
 });

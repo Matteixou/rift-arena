@@ -1014,3 +1014,106 @@ body {
   font-size: 13px;
   opacity: 0.75;
 }
+
+/* Réglages : au-dessus de l'accueil et du HUD, ouverts par un bouton ou Échap. */
+.settings {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 3;
+  transform: translate(-50%, -50%);
+  display: grid;
+  gap: 12px;
+  width: min(400px, calc(100vw - 32px));
+  /* 32 px de marge, 40 px de padding vertical. */
+  max-height: calc(100dvh - 32px - 40px);
+  overflow-y: auto;
+  padding: 20px 24px;
+  border-radius: 10px;
+  background: rgb(20 23 28 / 98%);
+  /* Assombrit tout ce qui est derrière : accueil, HUD et partie. */
+  box-shadow:
+    0 8px 32px rgb(0 0 0 / 60%),
+    0 0 0 100vmax rgb(8 10 14 / 70%);
+}
+
+.settings[hidden] {
+  display: none;
+}
+
+.settings-title {
+  margin: 0;
+  font-size: 22px;
+}
+
+.settings-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  align-items: center;
+}
+
+.settings-name {
+  grid-column: 1 / -1;
+  font-weight: 600;
+}
+
+.settings-range {
+  width: 100%;
+  accent-color: #e69f00;
+}
+
+.settings-value {
+  min-width: 48px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-note {
+  margin: 0;
+  font-size: 13px;
+  opacity: 0.75;
+}
+
+.settings-range:focus-visible {
+  outline: 2px solid #56b4e9;
+  outline-offset: 2px;
+}
+
+.settings-subtitle {
+  margin: 4px 0 0;
+  font-size: 16px;
+}
+
+.settings-keys {
+  display: grid;
+  grid-template-columns: 1fr minmax(120px, auto);
+  gap: 6px 12px;
+  align-items: center;
+}
+
+.settings-key {
+  font: inherit;
+  font-weight: 600;
+  padding: 6px 10px;
+  border: 1px solid #4c566a;
+  border-radius: 4px;
+  color: inherit;
+  background: #1e2229;
+  cursor: pointer;
+}
+
+.settings-key-waiting {
+  border-color: #e69f00;
+  color: #e69f00;
+}
+
+.settings-key:focus-visible {
+  outline: 2px solid #56b4e9;
+  outline-offset: 2px;
+}
+
+.settings-reset,
+.settings-close {
+  margin-top: 0;
+}

@@ -1,3 +1,5 @@
+import type { SoundSink } from '../audio/soundBoard';
+import { type SoundName, WEAPON_SOUNDS } from '../audio/sounds';
 import { angleToRadians } from '../game/angle';
 import type { GameMap } from '../game/map';
 import { Button } from '../game/movement';
@@ -20,6 +22,14 @@ import {
   type ServerMessage,
   type Snapshot,
 } from '../net/protocol';
+
+/** Aucun son : tests et harnais de bout en bout, sans WebAudio. */
+const SILENT: SoundSink = { play: () => undefined };
+
+/** Son de tir d'une arme, le pistolet à défaut. */
+function shotSound(weapon: number): SoundName {
+  return WEAPON_SOUNDS[weapon] ?? 'pistol';
+}
 
 /** Retard d'affichage des autres joueurs (cahier des charges, section 5). */
 export const INTERPOLATION_DELAY_MS = 100;
@@ -99,7 +109,14 @@ export class OnlineGame {
    */
   inputsPerMessage: 1 | 2 = MAX_INPUTS_PER_MESSAGE;
 
+  /** Bruitages de la partie ; la session branche le vrai lecteur. */
+  sounds: SoundSink = SILENT;
+
   private accumulator = 0;
+  /** Drapeaux du joueur au snapshot précédent : réapparition et rechargement. */
+  private prevFlags: number | null = null;
+  /** Sons déjà joués pour le snapshot en cours : chacun une fois au plus. */
+  private readonly heard = new Set<SoundName>();
   /** Inputs prêts, pas encore envoyés. */
   private readonly outbox: InputMessage[] = [];
   private pingClock = PING_INTERVAL_MS;
@@ -241,23 +258,30 @@ export class OnlineGame {
     this.cooldown = Math.max(this.cooldown - 1 / this.rules.inputRate, 0);
     const held = (input.buttons & Button.Fire) !== 0;
     const pressed = held && (weapon?.automatic === true || !this.trigger);
+    const justPressed = held && !this.trigger;
     this.trigger = held;
     const self = this.self;
     const snap = this.latest;
-    if (!weapon || !pressed || this.cooldown > 1e-9 || !self || !snap) return;
-    const blocked =
-      (self.flags & (Flag.Dead | Flag.Reloading)) !== 0 ||
-      snap.phase !== Phase.Playing ||
-      snap.ammo === 0 ||
-      self.weapon !== input.weapon;
-    if (blocked) return;
+    if (!weapon || !self || !snap) return;
+    const ready =
+      (self.flags & (Flag.Dead | Flag.Reloading)) === 0 &&
+      snap.phase === Phase.Playing &&
+      self.weapon === input.weapon;
+    if (ready && snap.ammo === 0) {
+      // Gâchette pressée chargeur vide : un clic, une fois par pression.
+      if (justPressed) this.sounds.play('empty');
+      return;
+    }
+    if (!ready || !pressed || this.cooldown > 1e-9) return;
     this.cooldown = 1 / weapon.fireRate;
     const ox = this.predictor.x / FIXED_SCALE;
     const oy = this.predictor.y / FIXED_SCALE;
     this.addTracers(self.id, input.weapon, ox, oy, angleToRadians(input.angle), weapon.range);
+    this.sounds.play(shotSound(input.weapon));
   }
 
   private onSnapshot(snap: Snapshot): void {
+    this.heard.clear();
     this.latest = snap;
     this.interpolator.push(snap);
     const self = this.self;
@@ -270,14 +294,44 @@ export class OnlineGame {
       } else {
         this.deadFor ??= 0;
       }
+      this.flagSounds(self.flags, snap);
     }
     for (const e of snap.events) this.onEvent(e, snap);
+  }
+
+  /**
+   * Son d'un événement, une fois par snapshot : trois tireurs qui touchent le
+   * joueur dans le même tick donnent un seul « aïe », pas trois sons
+   * identiques superposés qui saturent.
+   */
+  private playOnce(name: SoundName): void {
+    if (this.heard.has(name)) return;
+    this.heard.add(name);
+    this.sounds.play(name);
+  }
+
+  /** Sons tirés des drapeaux du joueur : réapparition, début de rechargement. */
+  private flagSounds(flags: number, snap: Snapshot): void {
+    const prev = this.prevFlags;
+    this.prevFlags = flags;
+    if (prev === null) return;
+    const roundStart = snap.events.some((e) => e.kind === EventKind.RoundStart);
+    if ((prev & Flag.Dead) !== 0 && (flags & Flag.Dead) === 0 && !roundStart) {
+      this.playOnce('respawn');
+    }
+    if ((prev & Flag.Reloading) === 0 && (flags & Flag.Reloading) !== 0) {
+      this.playOnce('reload');
+    }
   }
 
   private onEvent(e: GameEvent, snap: Snapshot): void {
     switch (e.kind) {
       case EventKind.Hit:
-        if (e.target === this.selfId) this.damageFlash = 0.3;
+        if (e.target === this.selfId) {
+          this.damageFlash = 0.3;
+          this.playOnce('hurt');
+        }
+        if (e.actor === this.selfId && e.target !== this.selfId) this.playOnce('hit');
         if (e.actor === this.selfId) {
           const target =
             this.interpolator.sample().find((p) => p.id === e.target) ??
@@ -303,11 +357,21 @@ export class OnlineGame {
           age: 0,
         });
         if (this.feed.length > FEED_SIZE) this.feed.shift();
-        if (e.target === this.selfId) this.killerName = this.nameOf(e.actor);
-        if (e.actor === this.selfId) this.markKill(e.target);
+        if (e.target === this.selfId) {
+          this.killerName = this.nameOf(e.actor);
+          this.playOnce('death');
+        }
+        if (e.actor === this.selfId) {
+          this.markKill(e.target);
+          if (e.target !== this.selfId) this.playOnce('kill');
+        }
         break;
       case EventKind.RoundStart:
         this.feed.length = 0;
+        this.playOnce('roundStart');
+        break;
+      case EventKind.RoundEnd:
+        this.playOnce('roundEnd');
         break;
     }
   }
@@ -321,14 +385,13 @@ export class OnlineGame {
         const shooter = shown.get(e.actor);
         const weapon = this.rules.weapons[e.weapon];
         if (!shooter || !weapon) continue;
-        this.addTracers(
-          e.actor,
-          e.weapon,
-          shooter.x / FIXED_SCALE,
-          shooter.y / FIXED_SCALE,
-          angleToRadians(e.angle),
-          e.distance,
-        );
+        const sx = shooter.x / FIXED_SCALE;
+        const sy = shooter.y / FIXED_SCALE;
+        this.addTracers(e.actor, e.weapon, sx, sy, angleToRadians(e.angle), e.distance);
+        this.sounds.play(shotSound(e.weapon), {
+          dx: sx - this.predictor.x / FIXED_SCALE,
+          dy: sy - this.predictor.y / FIXED_SCALE,
+        });
       }
     }
   }

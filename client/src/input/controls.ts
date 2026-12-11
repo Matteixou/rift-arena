@@ -1,26 +1,36 @@
 import { Button } from '../game/movement';
+import { DEFAULT_KEYS, type KeyBindings } from '../settings';
 
 /**
  * Touches par code physique (KeyboardEvent.code) : la touche en haut à gauche
  * du pavé de déplacement est « KeyW » sur un clavier QWERTY comme sur un AZERTY
- * (où elle porte la lettre Z). ZQSD et WASD marchent donc sans détection.
+ * (où elle porte la lettre Z). ZQSD et WASD marchent donc sans détection. Les
+ * flèches déplacent toujours, quelles que soient les touches choisies.
  */
-const KEY_BUTTONS: Readonly<Record<string, number>> = {
-  KeyW: Button.Up,
-  ArrowUp: Button.Up,
-  KeyS: Button.Down,
-  ArrowDown: Button.Down,
-  KeyA: Button.Left,
-  ArrowLeft: Button.Left,
-  KeyD: Button.Right,
-  ArrowRight: Button.Right,
-  KeyR: Button.Reload,
-};
+export function buttonMap(keys: KeyBindings): Readonly<Record<string, number>> {
+  return {
+    ArrowUp: Button.Up,
+    ArrowDown: Button.Down,
+    ArrowLeft: Button.Left,
+    ArrowRight: Button.Right,
+    [keys.up]: Button.Up,
+    [keys.down]: Button.Down,
+    [keys.left]: Button.Left,
+    [keys.right]: Button.Right,
+    [keys.reload]: Button.Reload,
+  };
+}
+
+const DEFAULT_MAP = buttonMap(DEFAULT_KEYS);
 
 /** Octet « touches » d'un input à partir des touches enfoncées et du clic. */
-export function buttonsFor(keys: ReadonlySet<string>, firing: boolean): number {
+export function buttonsFor(
+  keys: ReadonlySet<string>,
+  firing: boolean,
+  map: Readonly<Record<string, number>> = DEFAULT_MAP,
+): number {
   let b = firing ? Button.Fire : 0;
-  for (const code of keys) b |= KEY_BUTTONS[code] ?? 0;
+  for (const code of keys) b |= map[code] ?? 0;
   return b;
 }
 
@@ -62,10 +72,14 @@ export class Controls {
   private pointerX = 0;
   private pointerY = 0;
   private readonly abort = new AbortController();
+  private mapFor: KeyBindings = DEFAULT_KEYS;
+  private map = DEFAULT_MAP;
 
+  /** bindings : touches choisies, relues à chaque touche pour suivre les réglages. */
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly weaponCount: number,
+    private readonly bindings: () => KeyBindings = () => DEFAULT_KEYS,
   ) {
     const opts = { signal: this.abort.signal };
     window.addEventListener(
@@ -141,7 +155,7 @@ export class Controls {
   /** État des commandes sans rien consommer, pour l'affichage. */
   peek(): ControlState {
     return {
-      buttons: buttonsFor(this.keys, this.firing || this.clicked),
+      buttons: buttonsFor(this.keys, this.firing || this.clicked, this.currentMap()),
       weapon: this.weapon,
       pointerX: this.pointerX,
       pointerY: this.pointerY,
@@ -163,7 +177,7 @@ export class Controls {
       this.scores = down;
       return;
     }
-    if (e.code in KEY_BUTTONS) {
+    if (e.code in this.currentMap()) {
       e.preventDefault(); // pas de défilement de la page avec les flèches
       if (down) this.keys.add(e.code);
       else this.keys.delete(e.code);
@@ -171,6 +185,15 @@ export class Controls {
     }
     const weapon = down ? weaponForKey(e.code, this.weaponCount) : null;
     if (weapon !== null) this.weapon = weapon;
+  }
+
+  private currentMap(): Readonly<Record<string, number>> {
+    const keys = this.bindings();
+    if (keys !== this.mapFor) {
+      this.mapFor = keys;
+      this.map = buttonMap(keys);
+    }
+    return this.map;
   }
 
   private onPointer(e: PointerEvent): void {
@@ -194,7 +217,7 @@ function isFormField(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
 }
 
-interface KeyboardLayoutMap {
+export interface KeyboardLayoutMap {
   get(code: string): string | undefined;
 }
 
@@ -210,14 +233,85 @@ export function labelFromLayout(layout: KeyboardLayoutMap): string {
   return letters.join('').toUpperCase();
 }
 
-/** Libellé des touches de déplacement, quand le navigateur expose l'API Keyboard. */
-export async function movementKeyLabels(): Promise<string> {
+/** Disposition du clavier, quand le navigateur expose l'API Keyboard (Chrome, Edge). */
+export async function keyboardLayout(): Promise<KeyboardLayoutMap | null> {
   const keyboard = (navigator as { keyboard?: { getLayoutMap(): Promise<KeyboardLayoutMap> } })
     .keyboard;
-  if (!keyboard) return DEFAULT_MOVEMENT_LABEL;
+  if (!keyboard) return null;
   try {
-    return labelFromLayout(await keyboard.getLayoutMap());
+    return await keyboard.getLayoutMap();
   } catch {
-    return DEFAULT_MOVEMENT_LABEL;
+    return null;
   }
+}
+
+/** Libellé des touches de déplacement par défaut, d'après la disposition du clavier. */
+export async function movementKeyLabels(): Promise<string> {
+  const layout = await keyboardLayout();
+  return layout ? labelFromLayout(layout) : DEFAULT_MOVEMENT_LABEL;
+}
+
+const KEY_NAMES: Readonly<Record<string, string>> = {
+  Space: 'Espace',
+  ShiftLeft: 'Maj',
+  ShiftRight: 'Maj droite',
+  Enter: 'Entrée',
+  NumpadEnter: 'Entrée',
+  Backspace: 'Retour',
+  CapsLock: 'Verr. maj',
+  Delete: 'Suppr',
+  Insert: 'Inser',
+  Home: 'Début',
+  End: 'Fin',
+  PageUp: 'Page préc.',
+  PageDown: 'Page suiv.',
+};
+
+/**
+ * Nom d'une touche pour l'affichage : la lettre réelle du clavier quand le
+ * navigateur la donne, sinon un nom lisible tiré du code.
+ */
+/** Lettres des touches qui diffèrent entre AZERTY et QWERTY, AZERTY d'abord. */
+const AZERTY_QWERTY: Readonly<Record<string, string>> = {
+  KeyW: 'Z/W',
+  KeyA: 'Q/A',
+  KeyQ: 'A/Q',
+  KeyZ: 'W/Z',
+};
+
+export function keyName(code: string, layout: KeyboardLayoutMap | null): string {
+  const real = layout?.get(code);
+  if (real && /^\S$/u.test(real)) return real.toUpperCase();
+  // Disposition inconnue (navigateur sans l'API, ou jeu dans une iframe comme
+  // sur itch.io) : ces touches changent de lettre entre AZERTY et QWERTY.
+  if (!layout) {
+    const both = AZERTY_QWERTY[code];
+    if (both) return both;
+  }
+  const named = KEY_NAMES[code];
+  if (named) return named;
+  const match = /^(?:Key|Digit)(.)$/.exec(code) ?? /^Numpad(.+)$/.exec(code);
+  if (match?.[1]) return code.startsWith('Numpad') ? `Pavé ${match[1]}` : match[1];
+  return code;
+}
+
+/**
+ * Libellés de l'aide du HUD : touches de déplacement (« ZQSD ») et de
+ * rechargement, d'après les touches choisies.
+ */
+export function keyHelp(
+  keys: KeyBindings,
+  layout: KeyboardLayoutMap | null,
+): { move: string; reload: string } {
+  const reload = keyName(keys.reload, layout);
+  const isDefault =
+    keys.up === DEFAULT_KEYS.up &&
+    keys.left === DEFAULT_KEYS.left &&
+    keys.down === DEFAULT_KEYS.down &&
+    keys.right === DEFAULT_KEYS.right;
+  if (isDefault) {
+    return { move: layout ? labelFromLayout(layout) : DEFAULT_MOVEMENT_LABEL, reload };
+  }
+  const names = [keys.up, keys.left, keys.down, keys.right].map((c) => keyName(c, layout));
+  return { move: names.every((n) => n.length === 1) ? names.join('') : names.join(' '), reload };
 }

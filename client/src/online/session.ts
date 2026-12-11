@@ -1,8 +1,10 @@
 import type { Ticker } from 'pixi.js';
+import type { SoundSink } from '../audio/soundBoard';
+import { DEFAULT_KEYS, type KeyBindings } from '../settings';
 import { radiansToAngle } from '../game/angle';
 import type { GameMap } from '../game/map';
 import { FIXED_SCALE, moveParams, RULES } from '../game/rules';
-import { Controls, movementKeyLabels } from '../input/controls';
+import { Controls, keyboardLayout, keyHelp, type KeyboardLayoutMap } from '../input/controls';
 import { fetchServerMetrics, roomSocketUrl } from '../net/api';
 import { encodeJoin, Flag, Phase, type ServerMessage } from '../net/protocol';
 import { GameSocket, type LinkConditions, type TrafficStats } from '../net/socket';
@@ -28,6 +30,12 @@ export interface SessionOptions {
   /** Page de debug réseau (?debug=1). */
   debug: boolean;
   roomLink: string;
+  /** Bruitages de la partie. */
+  sounds?: SoundSink;
+  /** Touches choisies dans les réglages, relues en cours de partie. */
+  keys?: () => KeyBindings;
+  /** Fenêtre des réglages, ouverte et fermée par Échap pendant la partie. */
+  settings?: { toggle(): void };
   /** Appelé quand le serveur a accepté le joueur. */
   onStart: () => void;
   /** Appelé à la fin de la connexion, avec le code de fermeture. */
@@ -52,6 +60,7 @@ export function startSession(o: SessionOptions): void {
     g.predictor.enabled = settings.predict;
     g.interpolate = settings.interpolate;
     g.lagCompensation = settings.lagCompensation;
+    if (o.sounds) g.sounds = o.sounds;
     return g;
   };
   let game = newGame();
@@ -82,6 +91,10 @@ export function startSession(o: SessionOptions): void {
   let frames = 0;
   let elapsed = 0;
   let fps = 0;
+  const keysAbort = new AbortController();
+  // Aide du HUD : refaite quand les touches changent dans les réglages.
+  let layout: KeyboardLayoutMap | null = null;
+  let helpFor: KeyBindings | null = null;
 
   const tick = (ticker: Ticker): void => {
     if (!controls || !hud) return;
@@ -161,6 +174,12 @@ export function startSession(o: SessionOptions): void {
       fps = Math.round((frames * 1000) / elapsed);
       frames = 0;
       elapsed = 0;
+    }
+    const keys = o.keys?.() ?? DEFAULT_KEYS;
+    if (keys !== helpFor) {
+      helpFor = keys;
+      const help = keyHelp(keys, layout);
+      hud.setMovementKeys(help.move, help.reload);
     }
     const snap = game.latest;
     hud.update({
@@ -251,13 +270,23 @@ export function startSession(o: SessionOptions): void {
     }
     game.handle(msg);
     if (msg.type === 'welcome' && !hud) {
-      controls = new Controls(o.scene.canvas, RULES.weapons.length);
-      const h = new GameHud(o.host, RULES.weapons, o.roomLink, notice);
-      hud = h;
-      void movementKeyLabels().then((label) => {
-        h.setMovementKeys(label);
+      controls = new Controls(o.scene.canvas, RULES.weapons.length, o.keys);
+      hud = new GameHud(o.host, RULES.weapons, o.roomLink, notice);
+      void keyboardLayout().then((l) => {
+        layout = l;
+        helpFor = null;
       });
       if (o.debug) startDebug();
+      const settingsPanel = o.settings;
+      if (settingsPanel) {
+        window.addEventListener(
+          'keydown',
+          (e) => {
+            if (e.key === 'Escape' && !e.repeat) settingsPanel.toggle();
+          },
+          { signal: keysAbort.signal },
+        );
+      }
       o.scene.app.ticker.add(tick);
       o.onStart();
     }
@@ -268,6 +297,7 @@ export function startSession(o: SessionOptions): void {
     const started = hud !== null;
     o.scene.app.ticker.remove(tick);
     controls?.dispose();
+    keysAbort.abort();
     hud?.destroy();
     debug?.destroy();
     clearInterval(metricsTimer);

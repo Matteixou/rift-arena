@@ -195,8 +195,8 @@ export class GameHud {
     host.appendChild(this.root);
   }
 
-  setMovementKeys(label: string): void {
-    this.help.textContent = `${label} : se déplacer · souris : viser · clic : tirer · 1, 2, 3 ou molette : arme · R : recharger · Tab : scores`;
+  setMovementKeys(label: string, reload = 'R'): void {
+    this.help.textContent = `${label} : se déplacer · souris : viser · clic : tirer · 1, 2, 3 ou molette : arme · ${reload} : recharger · Tab : scores · Échap : réglages`;
   }
 
   destroy(): void {
