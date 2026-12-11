@@ -14,10 +14,16 @@ export const Msg = {
   Score: 0x13,
 } as const;
 
-/** Codes de fermeture WebSocket envoyés par le serveur. */
+/**
+ * Codes de fermeture WebSocket. Abnormal (1006) n'est jamais envoyé : c'est le
+ * code que le navigateur donne à une connexion coupée sans fermeture. Silence
+ * est envoyé par le client qui abandonne une connexion muette.
+ */
 export const CloseCode = {
   Normal: 1000,
   GoingAway: 1001,
+  NoStatus: 1005,
+  Abnormal: 1006,
   BadPacket: 4000,
   RoomFull: 4001,
   BadName: 4002,
@@ -25,8 +31,13 @@ export const CloseCode = {
   TooSlow: 4005,
   JoinTimeout: 4008,
   Flood: 4009,
+  Replaced: 4010,
   TooMany: 4029,
+  Silence: 4100,
 } as const;
+
+/** Taille du jeton de reprise, en octets. */
+export const TOKEN_SIZE = 16;
 
 /** Drapeaux d'un joueur dans le snapshot. */
 export const Flag = {
@@ -70,6 +81,8 @@ export interface Welcome {
   playerId: number;
   seed: number;
   tick: number;
+  /** Jeton de reprise : renvoyé dans Join pour reprendre sa place après une coupure. */
+  token: Uint8Array;
 }
 
 export interface Pong {
@@ -138,13 +151,16 @@ export class ProtocolError extends Error {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-export function encodeJoin(name: string): Uint8Array<ArrayBuffer> {
+/** Join : le pseudo, et le jeton de reprise reçu dans Welcome après une coupure. */
+export function encodeJoin(name: string, token?: Uint8Array): Uint8Array<ArrayBuffer> {
   const bytes = encoder.encode(name);
   if (bytes.length > 255) throw new ProtocolError('pseudo trop long');
-  const out = new Uint8Array(2 + bytes.length);
+  if (token && token.length !== TOKEN_SIZE) throw new ProtocolError('jeton invalide');
+  const out = new Uint8Array(2 + bytes.length + (token ? TOKEN_SIZE : 0));
   out[0] = Msg.Join;
   out[1] = bytes.length;
   out.set(bytes, 2);
+  if (token) out.set(token, 2 + bytes.length);
   return out;
 }
 
@@ -201,6 +217,11 @@ class Reader {
     const at = this.need(n);
     return decoder.decode(this.bytes.subarray(at, at + n));
   }
+  /** Copie de n octets : le résultat ne retient pas le tampon reçu. */
+  copy(n: number): Uint8Array {
+    const at = this.need(n);
+    return this.bytes.slice(at, at + n);
+  }
   end(): void {
     if (this.offset !== this.bytes.length) {
       throw new ProtocolError(`${this.bytes.length - this.offset} octets en trop`);
@@ -216,7 +237,13 @@ export function decodeServer(data: ArrayBuffer | Uint8Array): ServerMessage {
   let msg: ServerMessage;
   switch (bytes[0]) {
     case Msg.Welcome:
-      msg = { type: 'welcome', playerId: r.u16(), seed: r.u32(), tick: r.u32() };
+      msg = {
+        type: 'welcome',
+        playerId: r.u16(),
+        seed: r.u32(),
+        tick: r.u32(),
+        token: r.copy(TOKEN_SIZE),
+      };
       break;
     case Msg.Pong:
       msg = { type: 'pong', clientTime: r.u32(), tick: r.u32() };

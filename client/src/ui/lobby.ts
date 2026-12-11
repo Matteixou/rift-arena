@@ -153,6 +153,8 @@ export function closeMessage(code: number): { text: string; offerNewRoom: boolea
       return { text: 'Connexion trop lente : le serveur t’a déconnecté.', offerNewRoom: false };
     case 4009:
       return { text: 'Trop d’actions envoyées : le serveur t’a déconnecté.', offerNewRoom: false };
+    case 4010:
+      return { text: 'Ta partie a été reprise dans un autre onglet.', offerNewRoom: false };
     case 4029:
       return { text: 'Trop de connexions depuis ton adresse.', offerNewRoom: false };
     case 1001:

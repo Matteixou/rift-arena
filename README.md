@@ -59,7 +59,12 @@ Les choix du netcode sont expliqués dans [`docs/netcode.md`](docs/netcode.md). 
       pour le serveur, [`client/vercel.json`](client/vercel.json) pour le
       client, publication sur itch.io dans la CI, guide pas à pas dans
       [`docs/deploiement.md`](docs/deploiement.md).
-- [ ] Étapes suivantes : mise en ligne, reconnexion.
+- [x] Reconnexion automatique (US-08) : après une coupure de moins de 10 s, le
+      joueur reprend sa place (position, vie, munitions, score) grâce à un
+      jeton de reprise reçu à l'entrée. Le serveur garde la place 15 s, le
+      client réessaie pendant 20 s derrière un bandeau « Connexion perdue ».
+      Détails dans [`shared/protocol.md`](shared/protocol.md).
+- [ ] Étape suivante : mise en ligne.
 
 ### Mesures
 

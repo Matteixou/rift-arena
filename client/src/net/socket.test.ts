@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { conditionsFromQuery, DelayLine, type LinkConditions, PERFECT_LINK } from './socket';
+import {
+  conditionsFromQuery,
+  DelayLine,
+  type LinkConditions,
+  PERFECT_LINK,
+  Watchdog,
+} from './socket';
 
 function line(conditions: LinkConditions, randoms: number[]) {
   let now = 0;
@@ -69,6 +75,21 @@ describe('DelayLine', () => {
     l.send('dernier');
     l.advance(300);
     expect(l.delivered).toEqual(['perdu', 'suivant', 'dernier']);
+  });
+});
+
+describe('Watchdog', () => {
+  it('juge muette une connexion sans trame depuis la limite, pas avant', () => {
+    let now = 1000;
+    const w = new Watchdog(3000, () => now);
+    now += 3000;
+    expect(w.silent()).toBe(false);
+    now += 1;
+    expect(w.silent()).toBe(true);
+    w.heard();
+    expect(w.silent()).toBe(false);
+    now += 2999;
+    expect(w.silent()).toBe(false);
   });
 });
 

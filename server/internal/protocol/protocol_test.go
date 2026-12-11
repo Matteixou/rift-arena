@@ -25,6 +25,7 @@ func TestClientMessagesRoundTrip(t *testing.T) {
 		want any
 	}{
 		{AppendJoin(nil, "Rift_Runner-7"), Join{Name: "Rift_Runner-7"}},
+		{AppendRejoin(nil, "Rift_Runner-7", testToken()), Join{Name: "Rift_Runner-7", Token: testToken()}},
 		{AppendInput(nil, in), in},
 		{AppendPing(nil, 123456789), Ping{ClientTime: 123456789}},
 	}
@@ -40,6 +41,18 @@ func TestClientMessagesRoundTrip(t *testing.T) {
 	if n := len(AppendJoin(nil, "seize_caracteres")); n != 18 {
 		t.Fatalf("Join de %d octets, 18 au plus", n)
 	}
+	if n := len(AppendRejoin(nil, "seize_caracteres", testToken())); n != 34 {
+		t.Fatalf("Join avec jeton de %d octets, 34 au plus", n)
+	}
+}
+
+// testToken rend un jeton reconnaissable : 0x01, 0x02… 0x10.
+func testToken() Token {
+	var t Token
+	for i := range t {
+		t[i] = byte(i + 1)
+	}
+	return t
 }
 
 func TestDecodeClientRejectsMalformed(t *testing.T) {
@@ -50,6 +63,8 @@ func TestDecodeClientRejectsMalformed(t *testing.T) {
 		"Join sans longueur": {MsgJoin},
 		"Join tronqué":       {MsgJoin, 5, 'a', 'b'},
 		"Join trop long":     append(AppendJoin(nil, "abc"), 'x'),
+		"jeton tronqué":      AppendRejoin(nil, "abc", testToken())[:20],
+		"jeton trop long":    append(AppendRejoin(nil, "abc", testToken()), 0),
 		"pseudo trop court":  AppendJoin(nil, "ab"),
 		"pseudo trop long":   AppendJoin(nil, "dix-sept_lettres_"),
 		"pseudo accentué":    AppendJoin(nil, "Éloïse"),
@@ -109,7 +124,7 @@ func TestServerMessagesRoundTrip(t *testing.T) {
 		data []byte
 		want any
 	}{
-		{AppendWelcome(nil, Welcome{PlayerID: 7, Seed: 0xdeadbeef, Tick: 99}), Welcome{PlayerID: 7, Seed: 0xdeadbeef, Tick: 99}},
+		{AppendWelcome(nil, Welcome{PlayerID: 7, Seed: 0xdeadbeef, Tick: 99, Token: testToken()}), Welcome{PlayerID: 7, Seed: 0xdeadbeef, Tick: 99, Token: testToken()}},
 		{AppendPong(nil, Pong{ClientTime: 5, Tick: 6}), Pong{ClientTime: 5, Tick: 6}},
 		{AppendScore(nil, goldenScore()), goldenScore()},
 		{AppendSnapshot(nil, &snap), snap},
@@ -131,14 +146,15 @@ func TestDecodeServerRejectsMalformed(t *testing.T) {
 	badEvent := slicesClone(full)
 	badEvent[len(badEvent)-1] = 99 // dernier événement : type inconnu
 	cases := map[string][]byte{
-		"vide":              nil,
-		"type inconnu":      {0x7f},
-		"type client":       AppendPing(nil, 1),
-		"Welcome tronqué":   AppendWelcome(nil, Welcome{})[:5],
-		"octet en trop":     append(AppendPong(nil, Pong{}), 0),
-		"Score tronqué":     AppendScore(nil, goldenScore())[:12],
-		"Snapshot tronqué":  full[:len(full)-3],
-		"événement inconnu": badEvent,
+		"vide":               nil,
+		"type inconnu":       {0x7f},
+		"type client":        AppendPing(nil, 1),
+		"Welcome tronqué":    AppendWelcome(nil, Welcome{})[:5],
+		"Welcome sans jeton": AppendWelcome(nil, Welcome{})[:11],
+		"octet en trop":      append(AppendPong(nil, Pong{}), 0),
+		"Score tronqué":      AppendScore(nil, goldenScore())[:12],
+		"Snapshot tronqué":   full[:len(full)-3],
+		"événement inconnu":  badEvent,
 	}
 	for name, data := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -258,6 +274,7 @@ func TestAngleToByte(t *testing.T) {
 // golden est le fichier de référence partagé avec client/src/net/protocol.test.ts.
 type golden struct {
 	Join     goldenJoin     `json:"join"`
+	Rejoin   goldenRejoin   `json:"rejoin"`
 	Input    goldenInput    `json:"input"`
 	Ping     goldenPing     `json:"ping"`
 	Welcome  goldenWelcome  `json:"welcome"`
@@ -269,6 +286,12 @@ type golden struct {
 type goldenJoin struct {
 	Hex  string `json:"hex"`
 	Name string `json:"name"`
+}
+
+type goldenRejoin struct {
+	Hex   string `json:"hex"`
+	Name  string `json:"name"`
+	Token string `json:"token"` // en hexadécimal
 }
 
 type goldenInput struct {
@@ -292,6 +315,7 @@ type goldenWelcome struct {
 	PlayerID uint16 `json:"playerId"`
 	Seed     uint32 `json:"seed"`
 	Tick     uint32 `json:"tick"`
+	Token    string `json:"token"` // en hexadécimal
 }
 
 type goldenPong struct {
@@ -318,14 +342,16 @@ type goldenSnap struct {
 
 func TestGolden(t *testing.T) {
 	in := game.Input{Seq: 4_000_000_001, Buttons: game.ButtonUp | game.ButtonRight | game.ButtonFire, Angle: 40_000, Weapon: 2, ViewTick: 3_000_000_002, ViewFrac: 200}
-	welcome := Welcome{PlayerID: 7, Seed: 0xdeadbeef, Tick: 5400}
+	welcome := Welcome{PlayerID: 7, Seed: 0xdeadbeef, Tick: 5400, Token: testToken()}
+	token := testToken()
 	pong := Pong{ClientTime: 123_456_789, Tick: 5401}
 	snap := goldenSnapshot()
 	g := golden{
 		Join:     goldenJoin{Hex: hex.EncodeToString(AppendJoin(nil, "Rift_Runner-7")), Name: "Rift_Runner-7"},
+		Rejoin:   goldenRejoin{Hex: hex.EncodeToString(AppendRejoin(nil, "Rift_Runner-7", token)), Name: "Rift_Runner-7", Token: hex.EncodeToString(token[:])},
 		Input:    goldenInput{Hex: hex.EncodeToString(AppendInput(nil, in)), Seq: in.Seq, Buttons: uint8(in.Buttons), Angle: in.Angle, Weapon: in.Weapon, ViewTick: in.ViewTick, ViewFrac: in.ViewFrac},
 		Ping:     goldenPing{Hex: hex.EncodeToString(AppendPing(nil, 987_654_321)), ClientTime: 987_654_321},
-		Welcome:  goldenWelcome{Hex: hex.EncodeToString(AppendWelcome(nil, welcome)), PlayerID: 7, Seed: welcome.Seed, Tick: welcome.Tick},
+		Welcome:  goldenWelcome{Hex: hex.EncodeToString(AppendWelcome(nil, welcome)), PlayerID: 7, Seed: welcome.Seed, Tick: welcome.Tick, Token: hex.EncodeToString(token[:])},
 		Pong:     goldenPong{Hex: hex.EncodeToString(AppendPong(nil, pong)), ClientTime: pong.ClientTime, Tick: pong.Tick},
 		Score:    goldenScoreMsg{Hex: hex.EncodeToString(AppendScore(nil, goldenScore())), Entries: goldenScore().Entries},
 		Snapshot: goldenSnap{Hex: hex.EncodeToString(AppendSnapshot(nil, &snap)), Tick: snap.Tick, LastSeq: snap.LastSeq, Phase: uint8(snap.Phase), TimeLeft: snap.TimeLeft, Ammo: snap.Ammo, Players: snap.Players, Events: snap.Events},

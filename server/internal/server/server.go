@@ -55,8 +55,17 @@ type Config struct {
 	MaxCreatesPerMinute int           // créations de salon par adresse, 5 par défaut
 	JoinTimeout         time.Duration // délai pour envoyer Join, 5 s par défaut
 	WriteTimeout        time.Duration // délai d'écriture d'un message, 5 s par défaut
-	Logger              *slog.Logger
-	Now                 func() time.Time // horloge du limiteur et du classement, injectable pour les tests
+
+	// Une connexion muette (réseau coupé sans fermeture) est repérée par un
+	// ping WebSocket toutes les PingInterval (2 s par défaut) : sans pong
+	// sous PingTimeout (3 s par défaut), elle est abandonnée et le joueur
+	// garde sa place pendant le délai de reprise du salon. Le navigateur
+	// répond seul aux pings, même dans un onglet en arrière-plan.
+	PingInterval time.Duration
+	PingTimeout  time.Duration
+
+	Logger *slog.Logger
+	Now    func() time.Time // horloge du limiteur et du classement, injectable pour les tests
 }
 
 type handler struct {
@@ -74,6 +83,8 @@ func New(cfg Config) http.Handler {
 	cfg.MaxCreatesPerMinute = cmp.Or(cfg.MaxCreatesPerMinute, 5)
 	cfg.JoinTimeout = cmp.Or(cfg.JoinTimeout, 5*time.Second)
 	cfg.WriteTimeout = cmp.Or(cfg.WriteTimeout, 5*time.Second)
+	cfg.PingInterval = cmp.Or(cfg.PingInterval, 2*time.Second)
+	cfg.PingTimeout = cmp.Or(cfg.PingTimeout, 3*time.Second)
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
@@ -176,7 +187,7 @@ func (h *handler) serveWS(w http.ResponseWriter, r *http.Request) {
 		return // Accept a déjà répondu (origine refusée, requête invalide)
 	}
 	defer c.CloseNow()
-	c.SetReadLimit(64) // le plus gros message client fait 18 octets
+	c.SetReadLimit(64) // le plus gros message client (Join avec jeton) fait 34 octets
 
 	if !h.conns.acquire(ip) {
 		c.Close(protocol.CloseTooMany, "trop de connexions depuis cette adresse")
@@ -195,7 +206,7 @@ func (h *handler) serveWS(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s, err := rm.Join(ctx, join.Name)
+	s, err := rm.Rejoin(ctx, join.Name, join.Token)
 	switch {
 	case errors.Is(err, room.ErrFull):
 		c.Close(protocol.CloseRoomFull, "salon plein")
@@ -209,15 +220,19 @@ func (h *handler) serveWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	stop := make(chan struct{})
-	writerDone := make(chan struct{})
-	go func() {
-		defer close(writerDone)
-		h.writeLoop(ctx, c, s, stop)
-	}()
-	h.readLoop(ctx, c, s)
-	s.Leave()
+	var wg sync.WaitGroup
+	wg.Go(func() { h.writeLoop(ctx, c, s, stop) })
+	wg.Go(func() { h.pingLoop(ctx, c, stop) })
+	lost := h.readLoop(ctx, c, s)
+	// L'écriture s'arrête avant que le salon ne ferme la session : elle ne
+	// tente pas de fermeture polie sur une connexion morte.
 	close(stop)
-	<-writerDone
+	wg.Wait()
+	if lost {
+		s.Detach()
+	} else {
+		s.Leave()
+	}
 }
 
 // readJoin lit le premier message, qui doit être Join. En cas de refus, la
@@ -245,21 +260,25 @@ func (h *handler) readJoin(ctx context.Context, c *websocket.Conn) (join protoco
 }
 
 // readLoop transmet les messages du client au salon jusqu'à la déconnexion.
-// Tout paquet invalide ferme la connexion.
-func (h *handler) readLoop(ctx context.Context, c *websocket.Conn, s *room.Session) {
+// Tout paquet invalide ferme la connexion. Elle rend true si la connexion a
+// été perdue sans au revoir du client (réseau coupé, pas de pong, client qui
+// abandonne une connexion muette) : le joueur garde alors sa place. Un départ
+// net (fermeture 1000 ou 1001, onglet fermé) ou un paquet invalide la libère.
+func (h *handler) readLoop(ctx context.Context, c *websocket.Conn, s *room.Session) (lost bool) {
 	for {
 		typ, data, err := c.Read(ctx)
 		if err != nil {
-			return
+			st := websocket.CloseStatus(err)
+			return st != websocket.StatusNormalClosure && st != websocket.StatusGoingAway
 		}
 		if typ != websocket.MessageBinary {
 			c.Close(protocol.CloseBadPacket, "message binaire attendu")
-			return
+			return false
 		}
 		msg, err := protocol.DecodeClient(data)
 		if err != nil {
 			c.Close(protocol.CloseBadPacket, "paquet invalide")
-			return
+			return false
 		}
 		switch m := msg.(type) {
 		case game.Input:
@@ -268,6 +287,27 @@ func (h *handler) readLoop(ctx context.Context, c *websocket.Conn, s *room.Sessi
 			s.Ping(m.ClientTime)
 		default: // un second Join
 			c.Close(protocol.CloseBadPacket, "paquet inattendu")
+			return false
+		}
+	}
+}
+
+// pingLoop vérifie que le client répond : une connexion sans pong est fermée
+// net, ce qui fait sortir readLoop comme pour une coupure.
+func (h *handler) pingLoop(ctx context.Context, c *websocket.Conn, stop <-chan struct{}) {
+	t := time.NewTicker(h.cfg.PingInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-t.C:
+			pctx, cancel := context.WithTimeout(ctx, h.cfg.PingTimeout)
+			err := c.Ping(pctx)
+			cancel()
+			if err != nil {
+				c.CloseNow()
+				return
+			}
+		case <-stop:
 			return
 		}
 	}

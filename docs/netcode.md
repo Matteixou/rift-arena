@@ -196,7 +196,24 @@ le serveur et ce que le client affiche.
 - **Inputs** : 60 × 14 octets par seconde et par joueur. C'est du trafic
   entrant, qui ne compte pas dans le quota sortant de Render.
 
-## 8. En V2
+## 8. Reprise après une coupure
+
+Un réseau qui tombe ne ferme pas la connexion : le navigateur peut mettre une
+minute à s'en rendre compte. Les deux côtés surveillent donc le silence. Le
+client abandonne la connexion après 3 s sans aucun snapshot, le serveur après
+un ping WebSocket resté sans réponse (un toutes les 2 s, 3 s pour répondre).
+
+Le serveur garde alors le personnage dans le monde, immobile, 15 s. Le client
+rouvre une connexion et présente le jeton de reprise reçu dans Welcome : il
+retrouve son id, sa position, sa vie, ses munitions et son score. La reprise
+ne change que la connexion : la simulation (`internal/game`) n'en sait rien,
+et le client repart d'une partie neuve, que le premier snapshot remet à jour.
+Les numéros d'input recommencent à 1 sur la nouvelle connexion.
+
+Le détail des délais, et pourquoi une coupure de 10 s laisse toujours le temps
+de revenir, est dans [`shared/protocol.md`](../shared/protocol.md#reprise-après-une-coupure).
+
+## 9. En V2
 
 - **Plafond de rembobinage** : vérifier les 400 ms en partie réelle, avec des
   joueurs à 100–200 ms, ou lier le plafond au ping mesuré du tireur.
@@ -214,3 +231,9 @@ le serveur et ce que le client affiche.
 - **Rejeu des manches** (US-13) : la simulation est déjà déterministe, et
   l'instant vu fait partie de l'input. Enregistrer la graine et les inputs
   suffit à rejouer une manche, tirs compensés compris.
+- **Reprise après un rechargement de la page** : garder le jeton dans
+  `sessionStorage` pour qu'un F5 rende la même place. Il reste en mémoire
+  seulement pour l'instant, le plus prudent.
+- **Joueur coupé visible** : marquer le personnage immobile d'un joueur en
+  cours de reconnexion (drapeau dans le snapshot), et le rendre invulnérable
+  ou non selon ce que les tests entre amis montreront.

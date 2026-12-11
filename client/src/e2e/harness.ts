@@ -32,17 +32,21 @@ export class Client {
   hits = 0;
   /** Rembobinages demandés, en ms, relevés à chaque image. */
   readonly rewinds: number[] = [];
+  /** Jeton de reprise : celui donné au départ, puis celui du dernier Welcome. */
+  token: Uint8Array | undefined;
 
-  constructor(url: string, name: string, conditions: LinkConditions) {
+  constructor(url: string, name: string, conditions: LinkConditions, token?: Uint8Array) {
+    this.token = token;
     this.socket = new GameSocket(url);
     this.socket.conditions = conditions;
     this.game = new OnlineGame(map, RULES, params, (b) => {
       this.socket.send(b);
     });
     this.socket.onOpen = () => {
-      this.socket.send(encodeJoin(name));
+      this.socket.send(encodeJoin(name, this.token));
     };
     this.socket.onMessage = (m) => {
+      if (m.type === 'welcome') this.token = m.token;
       this.game.handle(m);
       if (m.type !== 'snapshot') return;
       for (const e of m.events) {

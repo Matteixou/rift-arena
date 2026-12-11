@@ -1,4 +1,4 @@
-import { decodeServer, ProtocolError, type ServerMessage } from './protocol';
+import { CloseCode, decodeServer, ProtocolError, type ServerMessage } from './protocol';
 
 /** Mauvaise connexion simulée côté client (page de debug, paramètres d'URL). */
 export interface LinkConditions {
@@ -14,6 +14,35 @@ export const PERFECT_LINK: LinkConditions = { latency: 0, jitter: 0, loss: 0 };
 
 /** Délai minimal de retransmission TCP, en millisecondes. */
 const RETRANSMIT_MS = 200;
+
+/**
+ * Sans aucune trame reçue pendant ce temps, la connexion est jugée muette et
+ * abandonnée. Le serveur envoie 30 snapshots par seconde : 3 s de silence
+ * veulent dire un réseau coupé, que le navigateur ne signale pas tout de suite.
+ */
+export const SILENCE_MS = 3000;
+const WATCH_EVERY_MS = 500;
+
+/** Repère une connexion muette : aucune trame reçue depuis limitMs. */
+export class Watchdog {
+  private last: number;
+
+  constructor(
+    private readonly limitMs: number,
+    private readonly now: () => number = () => performance.now(),
+  ) {
+    this.last = now();
+  }
+
+  /** Une trame vient d'arriver. */
+  heard(): void {
+    this.last = this.now();
+  }
+
+  silent(): boolean {
+    return this.now() - this.last > this.limitMs;
+  }
+}
 
 /**
  * File d'attente qui retarde des messages en gardant leur ordre, comme TCP :
@@ -98,14 +127,21 @@ export class GameSocket {
   private readonly up = new DelayLine(() => this.conditions);
   private readonly down = new DelayLine(() => this.conditions);
   private closed = false;
+  // Mesuré à l'arrivée réelle des trames, avant la latence simulée.
+  private readonly watchdog = new Watchdog(SILENCE_MS);
+  private readonly watch: ReturnType<typeof setInterval>;
 
   constructor(url: string) {
     this.ws = new WebSocket(url);
     this.ws.binaryType = 'arraybuffer';
+    this.watch = setInterval(() => {
+      if (!this.closed && this.watchdog.silent()) this.abandon('aucune nouvelle du serveur');
+    }, WATCH_EVERY_MS);
     this.ws.addEventListener('open', () => {
       this.onOpen();
     });
     this.ws.addEventListener('message', (e: MessageEvent<unknown>) => {
+      this.watchdog.heard();
       const data = e.data;
       if (!(data instanceof ArrayBuffer)) {
         this.fail('message texte inattendu');
@@ -146,6 +182,15 @@ export class GameSocket {
     this.finish(1000, '');
   }
 
+  /**
+   * Abandonne la connexion sans dire au revoir (code Silence) : le serveur
+   * garde la place du joueur, qui peut la reprendre avec son jeton.
+   */
+  abandon(reason = 'connexion abandonnée'): void {
+    this.ws.close(CloseCode.Silence, 'silence');
+    this.finish(CloseCode.Silence, reason);
+  }
+
   private fail(reason: string): void {
     this.ws.close(4000, 'message serveur invalide');
     this.finish(4000, reason);
@@ -154,6 +199,7 @@ export class GameSocket {
   private finish(code: number, reason: string): void {
     if (this.closed) return;
     this.closed = true;
+    clearInterval(this.watch);
     this.onClose(code, reason);
   }
 }

@@ -4,13 +4,14 @@ import type { GameMap } from '../game/map';
 import { FIXED_SCALE, moveParams, RULES } from '../game/rules';
 import { Controls, movementKeyLabels } from '../input/controls';
 import { fetchServerMetrics, roomSocketUrl } from '../net/api';
-import { encodeJoin, Flag, Phase } from '../net/protocol';
-import { GameSocket, type LinkConditions } from '../net/socket';
+import { encodeJoin, Flag, Phase, type ServerMessage } from '../net/protocol';
+import { GameSocket, type LinkConditions, type TrafficStats } from '../net/socket';
 import type { PlayerView, Scene } from '../render/scene';
 import { DebugPanel, type DebugSettings } from '../ui/debugPanel';
 import { GameHud } from '../ui/gameHud';
 import { renderDelayMs } from './debugStats';
 import { OnlineGame } from './onlineGame';
+import { connectionLost, RECONNECT_WINDOW_MS, retryable, retryDelay } from './reconnect';
 
 /** Relevé des mesures du serveur par la page de debug. */
 const METRICS_INTERVAL_MS = 2000;
@@ -33,14 +34,44 @@ export interface SessionOptions {
   onEnd: (code: number, started: boolean) => void;
 }
 
-/** Une connexion à un salon : socket, partie, commandes, HUD et rendu. */
+/**
+ * Une partie dans un salon : socket, partie, commandes, HUD et rendu. Après une
+ * coupure, la session se reconnecte seule avec le jeton de reprise ; HUD,
+ * commandes et rendu restent, seule la connexion (et la partie, qui repart des
+ * snapshots) change.
+ */
 export function startSession(o: SessionOptions): void {
-  const socket = new GameSocket(roomSocketUrl(o.server, o.code));
-  socket.conditions = o.conditions;
-  const game = new OnlineGame(o.map, RULES, moveParams(RULES), (b) => {
-    socket.send(b);
+  // Réglages de la page de debug, gardés d'une connexion à l'autre.
+  let conditions = o.conditions;
+  const settings = { predict: o.predict, interpolate: true, lagCompensation: true };
+  let socket!: GameSocket;
+  const newGame = (): OnlineGame => {
+    const g = new OnlineGame(o.map, RULES, moveParams(RULES), (b) => {
+      socket.send(b);
+    });
+    g.predictor.enabled = settings.predict;
+    g.interpolate = settings.interpolate;
+    g.lagCompensation = settings.lagCompensation;
+    return g;
+  };
+  let game = newGame();
+
+  // Reconnexion : jeton reçu dans Welcome, état de la connexion.
+  let token: Uint8Array | undefined;
+  let link: 'joining' | 'playing' | 'reconnecting' = 'joining';
+  let lostAt = 0;
+  let lostCode = 0;
+  let attempt = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  // Trafic des connexions précédentes : la page de debug montre le cumul, sans
+  // retomber à zéro à chaque reconnexion.
+  const pastTraffic: TrafficStats = { bytesIn: 0, bytesOut: 0, messagesIn: 0, messagesOut: 0 };
+  const traffic = (): TrafficStats => ({
+    bytesIn: pastTraffic.bytesIn + socket.stats.bytesIn,
+    bytesOut: pastTraffic.bytesOut + socket.stats.bytesOut,
+    messagesIn: pastTraffic.messagesIn + socket.stats.messagesIn,
+    messagesOut: pastTraffic.messagesOut + socket.stats.messagesOut,
   });
-  game.predictor.enabled = o.predict;
 
   let controls: Controls | null = null;
   let hud: GameHud | null = null;
@@ -54,6 +85,12 @@ export function startSession(o: SessionOptions): void {
 
   const tick = (ticker: Ticker): void => {
     if (!controls || !hud) return;
+    if (link === 'reconnecting') {
+      // Partie figée : aucun input envoyé, la dernière image reste affichée.
+      const left = RECONNECT_WINDOW_MS - (performance.now() - lostAt);
+      hud.setReconnecting(Math.max(0, Math.ceil(left / 1000)));
+      return;
+    }
     const c = controls;
     // Position du joueur local : prédite, interpolée entre deux pas d'input.
     const a = game.alpha;
@@ -159,12 +196,16 @@ export function startSession(o: SessionOptions): void {
       lastCorrection: p.lastCorrection / FIXED_SCALE,
       rewindMs: p.rewindTicks === null ? null : (p.rewindTicks * 1000) / RULES.tickRate,
       maxRewindMs: RULES.maxRewind * 1000,
-      traffic: socket.stats,
+      traffic: traffic(),
     });
   };
 
   const applyDebug = (s: DebugSettings): void => {
-    socket.conditions = { latency: s.latency, jitter: s.jitter, loss: s.loss / 100 };
+    conditions = { latency: s.latency, jitter: s.jitter, loss: s.loss / 100 };
+    socket.conditions = conditions;
+    settings.predict = s.predict;
+    settings.interpolate = s.interpolate;
+    settings.lagCompensation = s.lagCompensation;
     game.predictor.enabled = s.predict;
     game.interpolate = s.interpolate;
     ghosts = s.ghosts;
@@ -194,10 +235,20 @@ export function startSession(o: SessionOptions): void {
 
   // Avec la page de debug, les réglages changent en direct : elle les affiche.
   const notice = o.debug ? null : describeConditions(o.conditions, o.predict);
-  socket.onOpen = () => {
-    socket.send(encodeJoin(o.name));
-  };
-  socket.onMessage = (msg) => {
+  const onMessage = (msg: ServerMessage): void => {
+    if (msg.type === 'welcome') {
+      token = msg.token;
+      if (link === 'reconnecting') {
+        // Nouvelle connexion, numéros d'input repartis de zéro : une partie
+        // neuve, que le Welcome et les snapshots remettent aussitôt à jour.
+        const resumed = msg.playerId === game.selfId;
+        clearTimeout(retryTimer);
+        game = newGame();
+        hud?.setReconnecting(null);
+        hud?.notify('Connexion', resumed ? 'rétablie' : 'rétablie, nouvelle place');
+      }
+      link = 'playing';
+    }
     game.handle(msg);
     if (msg.type === 'welcome' && !hud) {
       controls = new Controls(o.scene.canvas, RULES.weapons.length);
@@ -211,7 +262,9 @@ export function startSession(o: SessionOptions): void {
       o.onStart();
     }
   };
-  socket.onClose = (code) => {
+
+  const end = (code: number): void => {
+    clearTimeout(retryTimer);
     const started = hud !== null;
     o.scene.app.ticker.remove(tick);
     controls?.dispose();
@@ -226,6 +279,51 @@ export function startSession(o: SessionOptions): void {
     o.scene.drawGhosts([], 0);
     o.onEnd(code, started);
   };
+
+  const onClose = (code: number): void => {
+    if (link === 'playing' && connectionLost(code)) {
+      link = 'reconnecting';
+      lostAt = performance.now();
+      lostCode = code;
+      attempt = 0;
+      retry();
+      return;
+    }
+    if (link === 'reconnecting') {
+      if (retryable(code) && performance.now() - lostAt < RECONNECT_WINDOW_MS) {
+        retry();
+        return;
+      }
+      // Abandon : le message parle de la coupure, pas de la dernière tentative.
+      end(retryable(code) ? lostCode : code);
+      return;
+    }
+    end(code);
+  };
+
+  const connect = (): void => {
+    if (socket as GameSocket | undefined) {
+      pastTraffic.bytesIn += socket.stats.bytesIn;
+      pastTraffic.bytesOut += socket.stats.bytesOut;
+      pastTraffic.messagesIn += socket.stats.messagesIn;
+      pastTraffic.messagesOut += socket.stats.messagesOut;
+    }
+    const s = new GameSocket(roomSocketUrl(o.server, o.code));
+    s.conditions = conditions;
+    s.onOpen = () => {
+      s.send(encodeJoin(o.name, token));
+    };
+    s.onMessage = onMessage;
+    s.onClose = onClose;
+    socket = s;
+  };
+
+  const retry = (): void => {
+    attempt++;
+    retryTimer = setTimeout(connect, retryDelay(attempt));
+  };
+
+  connect();
 }
 
 function describeConditions(c: LinkConditions, predict: boolean): string | null {

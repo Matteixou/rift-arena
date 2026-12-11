@@ -39,8 +39,26 @@ const (
 	CloseTooSlow     = 4005 // le client ne lit pas assez vite
 	CloseJoinTimeout = 4008 // pas de message Join à temps
 	CloseFlood       = 4009 // inputs en rafale pendant trop longtemps
+	CloseReplaced    = 4010 // la place a été reprise par une autre connexion (même jeton)
 	CloseTooMany     = 4029 // trop de connexions depuis la même adresse
+
+	// CloseSilence est envoyé par le client qui ne reçoit plus rien : il
+	// abandonne la connexion pour en ouvrir une autre. Comme une coupure, il
+	// garde la place du joueur pendant le délai de reprise.
+	CloseSilence = 4100
 )
+
+// TokenSize est la taille du jeton de reprise, en octets (128 bits).
+const TokenSize = 16
+
+// Token est le jeton de reprise : tiré au hasard par le serveur à l'entrée du
+// joueur, envoyé dans Welcome et renvoyé dans Join pour reprendre sa place
+// après une coupure. Le jeton nul n'est jamais attribué : il veut dire « pas
+// de jeton ».
+type Token [TokenSize]byte
+
+// IsZero indique l'absence de jeton.
+func (t Token) IsZero() bool { return t == Token{} }
 
 // Limites du pseudo (règles de gestion du cahier des charges).
 const (
@@ -65,9 +83,11 @@ func malformed(format string, args ...any) error {
 
 // --- Client → serveur --------------------------------------------------------
 
-// Join est le premier message d'un client : son pseudo.
+// Join est le premier message d'un client : son pseudo, et le jeton de
+// reprise s'il revient après une coupure.
 type Join struct {
-	Name string
+	Name  string
+	Token Token // nul pour une première entrée
 }
 
 // Ping demande un Pong, pour mesurer la latence.
@@ -81,10 +101,16 @@ const (
 	pingSize  = 5
 )
 
-// AppendJoin ajoute un message Join à b.
+// AppendJoin ajoute un message Join à b, sans jeton.
 func AppendJoin(b []byte, name string) []byte {
 	b = append(b, MsgJoin, byte(len(name)))
 	return append(b, name...)
+}
+
+// AppendRejoin ajoute un message Join à b, avec le jeton de reprise reçu dans
+// Welcome.
+func AppendRejoin(b []byte, name string, token Token) []byte {
+	return append(AppendJoin(b, name), token[:]...)
 }
 
 // AppendInput ajoute un message Input à b.
@@ -112,14 +138,20 @@ func DecodeClient(b []byte) (any, error) {
 	}
 	switch b[0] {
 	case MsgJoin:
-		if len(b) < 2 || len(b) != 2+int(b[1]) {
+		// Le pseudo, puis rien ou un jeton entier : aucune autre longueur.
+		if len(b) < 2 {
 			return nil, malformed("Join de %d octets", len(b))
 		}
-		name := string(b[2:])
-		if !ValidName(name) {
+		end := 2 + int(b[1])
+		if tail := len(b) - end; tail != 0 && tail != TokenSize {
+			return nil, malformed("Join de %d octets", len(b))
+		}
+		j := Join{Name: string(b[2:end])}
+		if !ValidName(j.Name) {
 			return nil, malformed("pseudo invalide")
 		}
-		return Join{Name: name}, nil
+		copy(j.Token[:], b[end:])
+		return j, nil
 	case MsgInput:
 		if len(b) != inputSize {
 			return nil, malformed("Input de %d octets", len(b))
@@ -144,11 +176,13 @@ func DecodeClient(b []byte) (any, error) {
 
 // --- Serveur → client --------------------------------------------------------
 
-// Welcome confirme l'entrée dans le salon.
+// Welcome confirme l'entrée dans le salon, ou la reprise de la place du joueur
+// (même PlayerID qu'avant la coupure).
 type Welcome struct {
 	PlayerID game.PlayerID
 	Seed     uint32 // graine de la manche en cours (32 bits de poids faible)
 	Tick     uint32
+	Token    Token // jeton de reprise, à garder en mémoire par le client
 }
 
 // Pong répond à un Ping.
@@ -176,7 +210,8 @@ func AppendWelcome(b []byte, w Welcome) []byte {
 	b = append(b, MsgWelcome)
 	b = binary.LittleEndian.AppendUint16(b, uint16(w.PlayerID))
 	b = binary.LittleEndian.AppendUint32(b, w.Seed)
-	return binary.LittleEndian.AppendUint32(b, w.Tick)
+	b = binary.LittleEndian.AppendUint32(b, w.Tick)
+	return append(b, w.Token[:]...)
 }
 
 // AppendPong ajoute un message Pong à b.
@@ -210,7 +245,9 @@ func DecodeServer(b []byte) (any, error) {
 	var msg any
 	switch b[0] {
 	case MsgWelcome:
-		msg = Welcome{PlayerID: game.PlayerID(r.u16()), Seed: r.u32(), Tick: r.u32()}
+		w := Welcome{PlayerID: game.PlayerID(r.u16()), Seed: r.u32(), Tick: r.u32()}
+		copy(w.Token[:], r.bytes(TokenSize))
+		msg = w
 	case MsgPong:
 		msg = Pong{ClientTime: r.u32(), Tick: r.u32()}
 	case MsgScore:

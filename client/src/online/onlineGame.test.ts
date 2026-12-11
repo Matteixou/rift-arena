@@ -22,6 +22,7 @@ const map = asciiMap(
 );
 const params = moveParams(RULES);
 const FRAME = 1000 / 60;
+const TOKEN = new Uint8Array(16);
 
 function setup() {
   const sent: Uint8Array[] = [];
@@ -73,7 +74,7 @@ describe('OnlineGame', () => {
     const { game, sent, inputs } = setup();
     game.update(1000, idle);
     expect(sent).toHaveLength(0);
-    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0 });
+    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
     for (let i = 0; i < 60; i++) game.update(FRAME, idle);
     expect(Math.abs(inputs().length - 60)).toBeLessThanOrEqual(1);
     expect(sent.filter((b) => b[0] === Msg.Ping)).toHaveLength(1);
@@ -85,7 +86,7 @@ describe('OnlineGame', () => {
       const v = new DataView((inputs().at(-1) ?? new Uint8Array(14)).buffer);
       return [v.getUint32(9, true), v.getUint8(13)];
     };
-    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0 });
+    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
     for (let t = 1; t <= 10; t++) game.handle(snapshot(t));
     game.update(20, idle); // rien d'affiché encore : jugé au présent
     expect(lastView()).toEqual([0, 0]);
@@ -101,7 +102,7 @@ describe('OnlineGame', () => {
 
   it('ne rattrape pas plus de 6 inputs après une pause', () => {
     const { game, inputs } = setup();
-    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0 });
+    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
     game.update(2000, idle);
     expect(inputs()).toHaveLength(6);
     expect(game.alpha).toBe(0);
@@ -109,7 +110,7 @@ describe('OnlineGame', () => {
 
   it('prédit le joueur local et se réconcilie avec le serveur', () => {
     const { game } = setup();
-    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0 });
+    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
     game.handle(snapshot(1));
     for (let i = 0; i < 3; i++) game.update(FRAME, () => ({ ...idle(), buttons: Button.Right }));
     expect(game.predictor.x).toBe(720 + 3 * params.step);
@@ -121,7 +122,7 @@ describe('OnlineGame', () => {
   it('montre ses propres tirs tout de suite, si le serveur le permet', () => {
     const fire = () => ({ buttons: Button.Fire, angle: 0, weapon: 0 });
     const { game } = setup();
-    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0 });
+    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
     game.handle(snapshot(1));
     game.update(FRAME, fire);
     expect(game.tracers).toHaveLength(1);
@@ -136,7 +137,7 @@ describe('OnlineGame', () => {
       snapshot(2, { players: [player(1, { weapon: 1 })] }),
     ]) {
       const s = setup();
-      s.game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0 });
+      s.game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
       s.game.handle(blocked);
       s.game.update(FRAME, fire);
       expect(s.game.tracers).toHaveLength(0);
@@ -145,7 +146,7 @@ describe('OnlineGame', () => {
 
   it('montre les tirs des autres au moment où on les voit tirer', () => {
     const { game } = setup();
-    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0 });
+    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
     game.handle(snapshot(1));
     game.update(0, idle);
     const shot = event(EventKind.Shot, { actor: 2, weapon: 2, distance: 50 });
@@ -163,7 +164,7 @@ describe('OnlineGame', () => {
 
   it('tient le fil des éliminations, la mort et la réapparition', () => {
     const { game } = setup();
-    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0 });
+    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
     game.handle({
       type: 'score',
       entries: [
@@ -197,7 +198,7 @@ describe('OnlineGame', () => {
 
   it('marque ses impacts sur l’adversaire', () => {
     const { game } = setup();
-    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0 });
+    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
     game.handle(
       snapshot(1, { events: [event(EventKind.Hit, { actor: 1, target: 2, damage: 12 })] }),
     );
@@ -211,7 +212,7 @@ describe('OnlineGame', () => {
 
   it('donne à chaque traînée son tireur, son arme et son arrêt sur un mur', () => {
     const { game } = setup();
-    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0 });
+    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
     game.handle(snapshot(1));
     game.update(1000 / 60, () => ({ buttons: Button.Fire, angle: 0, weapon: 0 }));
     expect(game.tracers.length).toBeGreaterThan(0);
@@ -224,7 +225,7 @@ describe('OnlineGame', () => {
 
   it('mesure le ping et ne liste pas le joueur local parmi les autres', () => {
     const { game, sent, setNow } = setup();
-    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0 });
+    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
     setNow(5000);
     game.handle(snapshot(1));
     game.update(FRAME, idle);

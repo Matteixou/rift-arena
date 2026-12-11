@@ -50,6 +50,7 @@ export class GameHud {
   private readonly centerDetail: HTMLElement;
   private readonly respawnFill: HTMLElement;
   private readonly toast: HTMLElement;
+  private readonly connectionDetail: HTMLElement;
   private readonly health: HTMLElement;
   private readonly healthFill: HTMLElement;
   private readonly healthTrail: HTMLElement;
@@ -102,6 +103,11 @@ export class GameHud {
 
     this.toast = el('p', 'hud-toast');
     this.toast.setAttribute('aria-live', 'polite');
+
+    const connection = el('div', 'hud-connection');
+    connection.setAttribute('role', 'status');
+    this.connectionDetail = el('p', 'hud-connection-detail');
+    connection.append(el('p', 'hud-connection-title', 'Connexion perdue'), this.connectionDetail);
 
     this.health = el('div', 'hud-health');
     this.health.setAttribute('aria-label', 'Points de vie');
@@ -179,6 +185,7 @@ export class GameHud {
       this.feed,
       this.center,
       this.toast,
+      connection,
       this.health,
       this.ammoPanel,
       list,
@@ -194,6 +201,26 @@ export class GameHud {
 
   destroy(): void {
     this.root.remove();
+  }
+
+  /**
+   * Bandeau de reconnexion : secondes avant que le client abandonne, ou null
+   * pour le cacher. La partie reste figée derrière.
+   */
+  setReconnecting(secondsLeft: number | null): void {
+    this.root.classList.toggle('reconnecting', secondsLeft !== null);
+    if (secondsLeft !== null) {
+      setText(this.connectionDetail, `Reconnexion en cours… (${secondsLeft} s)`);
+    }
+  }
+
+  /** Annonce brève au centre de l'écran, comme une élimination. */
+  notify(label: string, text: string): void {
+    this.toast.replaceChildren(
+      el('span', 'hud-toast-label info', label),
+      el('span', 'hud-toast-name', text),
+    );
+    restart(this.toast, 'show');
   }
 
   update(s: HudState): void {

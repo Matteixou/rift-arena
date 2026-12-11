@@ -23,14 +23,19 @@ function toHex(b: Uint8Array): string {
 describe('codec, contre le fichier de référence écrit par le Go', () => {
   it('encode les messages client à l’octet près', () => {
     expect(toHex(encodeJoin(golden.join.name))).toBe(golden.join.hex);
+    expect(toHex(encodeJoin(golden.rejoin.name, hex(golden.rejoin.token)))).toBe(golden.rejoin.hex);
     const { hex: inputHex, ...input } = golden.input;
     expect(toHex(encodeInput(input))).toBe(inputHex);
     expect(toHex(encodePing(golden.ping.clientTime))).toBe(golden.ping.hex);
   });
 
   it('décode les messages serveur', () => {
-    const { hex: welcomeHex, ...welcome } = golden.welcome;
-    expect(decodeServer(hex(welcomeHex))).toEqual({ type: 'welcome', ...welcome });
+    const { hex: welcomeHex, token, ...welcome } = golden.welcome;
+    expect(decodeServer(hex(welcomeHex))).toEqual({
+      type: 'welcome',
+      ...welcome,
+      token: hex(token),
+    });
     const { hex: pongHex, ...pong } = golden.pong;
     expect(decodeServer(hex(pongHex))).toEqual({ type: 'pong', ...pong });
     expect(decodeServer(hex(golden.score.hex))).toEqual({
@@ -52,6 +57,7 @@ describe('decodeServer', () => {
       new Uint8Array([0x7f]),
       encodePing(1),
       hex(golden.welcome.hex).subarray(0, 5),
+      hex(golden.welcome.hex).subarray(0, 11), // sans jeton
       new Uint8Array([...hex(golden.pong.hex), 0]),
       snap.subarray(0, snap.length - 3),
       badEvent,
@@ -68,11 +74,16 @@ describe('decodeServer', () => {
 });
 
 describe('messages client', () => {
-  it('un input fait 14 octets, un Join 18 au plus', () => {
+  it('un input fait 14 octets, un Join 18 au plus, 34 avec jeton', () => {
     const input = { seq: 1, buttons: 0, angle: 0, weapon: 0, viewTick: 0, viewFrac: 0 };
     expect(encodeInput(input)).toHaveLength(14);
     expect(encodeJoin('seize_caracteres')).toHaveLength(18);
+    expect(encodeJoin('seize_caracteres', new Uint8Array(16))).toHaveLength(34);
     expect(encodeJoin('abc')[0]).toBe(Msg.Join);
+  });
+
+  it('refuse un jeton qui n’a pas 16 octets', () => {
+    expect(() => encodeJoin('abc', new Uint8Array(15))).toThrow(ProtocolError);
   });
 
   it('valide les pseudos comme le serveur', () => {

@@ -125,7 +125,11 @@ git commit --amend --reset-author --no-edit
 
 - Chaque push sur `main` redéploie le client. Vercel n'attend pas la CI,
   contrairement à Render : pendant quelques minutes, le client peut être plus
-  récent que le serveur.
+  récent que le serveur. Quand le protocole change (par exemple Welcome, passé
+  de 11 à 27 octets avec la reconnexion), ce client refuse l'ancien serveur
+  avec « Erreur de communication » : il suffit de recharger la page une fois
+  Render redéployé. Le redéploiement de Render coupe de toute façon les
+  parties en cours, la reprise ne survit pas à un redémarrage du serveur.
 - Vercel ajoute son propre statut à chaque commit sur GitHub. S'il échoue,
   Render pourrait refuser de redéployer le serveur, puisqu'il attend que tous
   les contrôles passent. Dans ce cas, réparer la construction Vercel, ou mettre

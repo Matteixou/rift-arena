@@ -69,6 +69,44 @@ describe.skipIf(!server)('partie en ligne contre un vrai serveur', () => {
     await closeAll([alice, bruno]);
   }, 60_000);
 
+  it('un joueur coupé reprend sa place avec son jeton', async () => {
+    const base = server ?? '';
+    const code = await createRoom(base);
+    const url = roomSocketUrl(base, code);
+    const alice = new Client(url, 'Alice', PERFECT_LINK);
+    const bruno = new Client(url, 'Bruno', PERFECT_LINK);
+    await play([alice, bruno], 5000, () => alice.game.alive && bruno.game.alive);
+
+    // Alice tire une balle de pistolet : son chargeur passe à 11.
+    alice.input = { buttons: Button.Fire, angle: 0, weapon: 0 };
+    await play([alice, bruno], 5000, () => alice.game.latest?.ammo === 11);
+    alice.input = { buttons: 0, angle: 0, weapon: 0 };
+    const id = alice.game.selfId;
+    const token = alice.token;
+    expect(token).toHaveLength(16);
+
+    // Sa connexion est abandonnée sans au revoir, comme une coupure.
+    alice.socket.abandon();
+    let back = new Client(url, 'Alice', PERFECT_LINK, token);
+    // Le serveur peut compter l'ancienne connexion un instant (3 par adresse).
+    for (let tries = 0; ; tries++) {
+      try {
+        await play([back, bruno], 5000, () => back.game.latest !== null);
+        break;
+      } catch (err) {
+        if (back.closed !== 4029 || tries >= 5) throw err;
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        back = new Client(url, 'Alice', PERFECT_LINK, token);
+      }
+    }
+
+    // Même place : même identifiant, même chargeur, et une seule Alice.
+    expect(back.game.selfId).toBe(id);
+    expect(back.game.latest?.ammo).toBe(11);
+    expect(bruno.game.scores.filter((s) => s.name.startsWith('Alice'))).toHaveLength(1);
+    await closeAll([back, bruno]);
+  }, 30_000);
+
   it.skipIf(!measure)(
     'mesure : balles qui touchent une cible mobile, avec et sans compensation',
     async () => {

@@ -37,13 +37,14 @@ func ValidCode(code string) bool {
 
 // ManagerConfig paramètre les salons créés par un Manager.
 type ManagerConfig struct {
-	Rules       *game.Rules
-	Map         *game.Map
-	MaxPlayers  int           // par salon
-	MaxRooms    int           // salons ouverts en même temps
-	IdleTimeout time.Duration // voir Config.IdleTimeout
-	Logger      *slog.Logger
-	OnRoundEnd  func(Result) // voir Config.OnRoundEnd
+	Rules          *game.Rules
+	Map            *game.Map
+	MaxPlayers     int           // par salon
+	MaxRooms       int           // salons ouverts en même temps
+	IdleTimeout    time.Duration // voir Config.IdleTimeout
+	ReconnectGrace time.Duration // voir Config.ReconnectGrace
+	Logger         *slog.Logger
+	OnRoundEnd     func(Result) // voir Config.OnRoundEnd
 }
 
 // Manager crée les salons et les retrouve par leur code.
@@ -80,14 +81,15 @@ func (m *Manager) Create() (*Room, error) {
 	var seed [8]byte
 	_, _ = rand.Read(seed[:]) // ne rend jamais d'erreur
 	r := New(Config{
-		Code:        code,
-		Rules:       m.cfg.Rules,
-		Map:         m.cfg.Map,
-		Seed:        binary.LittleEndian.Uint64(seed[:]),
-		MaxPlayers:  m.cfg.MaxPlayers,
-		IdleTimeout: m.cfg.IdleTimeout,
-		Logger:      m.cfg.Logger,
-		OnRoundEnd:  m.cfg.OnRoundEnd,
+		Code:           code,
+		Rules:          m.cfg.Rules,
+		Map:            m.cfg.Map,
+		Seed:           binary.LittleEndian.Uint64(seed[:]),
+		MaxPlayers:     m.cfg.MaxPlayers,
+		IdleTimeout:    m.cfg.IdleTimeout,
+		ReconnectGrace: m.cfg.ReconnectGrace,
+		Logger:         m.cfg.Logger,
+		OnRoundEnd:     m.cfg.OnRoundEnd,
 	})
 	m.rooms[code] = r
 	m.wg.Add(1)

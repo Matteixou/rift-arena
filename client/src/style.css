@@ -348,6 +348,50 @@ body {
   font-weight: 700;
 }
 
+.hud-toast-label.info {
+  color: var(--hud-accent);
+}
+
+/* Reconnexion : la partie reste figée derrière un voile et un bandeau. */
+.hud-connection {
+  position: absolute;
+  top: 34%;
+  left: 50%;
+  display: none;
+  justify-items: center;
+  gap: 6px;
+  padding: 14px 28px;
+  border-radius: 4px;
+  background: var(--hud-panel);
+  font-family: var(--hud-font);
+  text-align: center;
+  transform: translateX(-50%);
+}
+
+.hud.reconnecting .hud-connection {
+  display: grid;
+}
+
+.hud.reconnecting::before {
+  opacity: 1;
+}
+
+.hud .hud-connection-title,
+.hud .hud-connection-detail {
+  position: static;
+}
+
+.hud-connection-title {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.hud-connection-detail {
+  opacity: 0.85;
+}
+
 @keyframes hud-toast {
   0% {
     opacity: 0;

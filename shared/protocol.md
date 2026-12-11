@@ -37,21 +37,53 @@ cd server && go test ./internal/protocol -run Golden -update
 Un navigateur ne voit pas le statut HTTP d'une poignée de main refusée : tout
 refus passe par une fermeture WebSocket avec un code propre au jeu.
 
-| Code | Sens                                                     |
-| ---- | -------------------------------------------------------- |
-| 1000 | départ normal                                            |
-| 1001 | arrêt du serveur                                         |
-| 4000 | message malformé ou inattendu                            |
-| 4001 | salon plein (10 joueurs)                                 |
-| 4002 | pseudo refusé (forme ou liste de mots interdits)         |
-| 4004 | salon introuvable ou fermé                               |
-| 4005 | le client ne lit pas assez vite (file d'envoi pleine)    |
-| 4008 | pas de Join dans les 5 s                                 |
-| 4009 | inputs en rafale pendant 5 s                             |
-| 4029 | trop de connexions depuis la même adresse (3 par défaut) |
+| Code | Sens                                                       |
+| ---- | ---------------------------------------------------------- |
+| 1000 | départ normal                                              |
+| 1001 | arrêt du serveur                                           |
+| 4000 | message malformé ou inattendu                              |
+| 4001 | salon plein (10 joueurs)                                   |
+| 4002 | pseudo refusé (forme ou liste de mots interdits)           |
+| 4004 | salon introuvable ou fermé                                 |
+| 4005 | le client ne lit pas assez vite (file d'envoi pleine)      |
+| 4008 | pas de Join dans les 5 s                                   |
+| 4009 | inputs en rafale pendant 5 s                               |
+| 4010 | place reprise par une autre connexion (même jeton)         |
+| 4029 | trop de connexions depuis la même adresse (3 par défaut)   |
+| 4100 | connexion muette, abandonnée par le client (voir plus bas) |
 
 Le serveur n'accepte que les origines listées dans `ALLOWED_ORIGINS` (par
 défaut `localhost:*` et `127.0.0.1:*`).
+
+## Reprise après une coupure
+
+Welcome donne au joueur un **jeton de reprise** : 16 octets aléatoires, jamais
+nuls, qui ne servent qu'à reprendre sa place. Le client le garde en mémoire
+seulement (ni URL, ni stockage, ni journal) ; le serveur le compare en temps
+constant.
+
+- **Côté serveur.** Une connexion perdue sans fermeture propre (réseau coupé, ou
+  aucune réponse à un ping WebSocket : un toutes les 2 s, 3 s pour répondre)
+  laisse le personnage dans le monde, immobile, pendant **15 s**. Il compte dans
+  les 10 places du salon et ne reçoit rien. Une fermeture propre (1000, 1001)
+  ou un message malformé libère la place tout de suite.
+- **Côté client.** Sans aucune trame pendant 3 s (le serveur en envoie 30 par
+  seconde), le client abandonne la connexion avec le code 4100. Après une
+  coupure (1005, 1006 ou 4100) en pleine partie, il rouvre une connexion et
+  envoie Join avec le jeton : tout de suite, après 0,5 s, puis toutes les
+  secondes, pendant 20 s. Il retente aussi 4029 (l'ancienne connexion n'est pas
+  encore libérée) ; tout autre refus est définitif.
+- **Reprise.** Un Join dont le jeton correspond à une place du salon rend cette
+  place : même id, même position, même vie, mêmes munitions, même score. Le
+  serveur répond Welcome (avec le même jeton) et repart sur une nouvelle
+  connexion : les numéros d'input recommencent à 1. Si l'ancienne connexion
+  était encore ouverte, elle est fermée avec 4010. Un jeton inconnu ou expiré
+  donne une nouvelle place, comme un Join sans jeton.
+
+Le serveur constate une coupure au plus 5 s après qu'elle a commencé et garde la
+place 15 s à partir de là : la place est gardée au moins 15 s après la coupure.
+Un joueur coupé moins de 10 s la reprend, même si une tentative lancée pendant
+la coupure reste bloquée 3 s avant d'être abandonnée.
 
 ## Unités
 
@@ -172,17 +204,19 @@ Haut + bas (ou gauche + droite) s'annulent.
 
 | Type | Nom      | Sens             | Contenu                                                                       | Taille     |
 | ---- | -------- | ---------------- | ----------------------------------------------------------------------------- | ---------- |
-| 0x01 | Join     | client → serveur | pseudo : `u8` longueur + ASCII (3 à 16 caractères)                            | 5 à 18 o   |
+| 0x01 | Join     | client → serveur | pseudo : `u8` longueur + ASCII (3 à 16 caractères), jeton facultatif (16 o)   | 5 à 34 o   |
 | 0x02 | Input    | client → serveur | `seq u32`, touches `u8`, angle `u16`, arme `u8`, tick vu `u32`, fraction `u8` | 14 o       |
 | 0x03 | Ping     | client → serveur | horodatage client `u32` (ms)                                                  | 5 o        |
-| 0x10 | Welcome  | serveur → client | id joueur `u16`, graine `u32`, tick `u32`                                     | 11 o       |
+| 0x10 | Welcome  | serveur → client | id joueur `u16`, graine `u32`, tick `u32`, jeton de reprise (16 o)            | 27 o       |
 | 0x11 | Snapshot | serveur → client | en-tête + joueurs + événements                                                | 115 o + év |
 | 0x12 | Pong     | serveur → client | horodatage client `u32` (renvoyé tel quel), tick `u32`                        | 9 o        |
 | 0x13 | Score    | serveur → client | joueurs avec éliminations, morts et pseudo                                    | variable   |
 
 Le pseudo suit `^[A-Za-z0-9_-]{3,16}$`. Un pseudo déjà pris dans le salon reçoit
 un suffixe numérique (`Alice2`), en restant sous 16 caractères. La graine du
-Welcome est les 32 bits bas de la graine de la manche en cours.
+Welcome est les 32 bits bas de la graine de la manche en cours. Après le pseudo,
+Join porte soit rien, soit exactement 16 octets de jeton : toute autre longueur
+est un message malformé (4000).
 
 ### Snapshot
 

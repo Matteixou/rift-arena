@@ -5,6 +5,8 @@ package room
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
 	"errors"
 	"log/slog"
 	"math"
@@ -47,8 +49,9 @@ const (
 	// floodDuration est la durée de débordement continu qui fait déconnecter.
 	floodDuration = 5 * time.Second
 
-	defaultIdleTimeout = 5 * time.Minute
-	inboxSize          = 256
+	defaultIdleTimeout    = 5 * time.Minute
+	defaultReconnectGrace = 15 * time.Second
+	inboxSize             = 256
 )
 
 // Config paramètre un salon.
@@ -59,7 +62,16 @@ type Config struct {
 	Seed        uint64
 	MaxPlayers  int
 	IdleTimeout time.Duration // fermeture après ce temps sans joueur (5 min par défaut)
-	Logger      *slog.Logger
+
+	// ReconnectGrace est le temps pendant lequel un joueur coupé garde sa
+	// place (15 s par défaut) : son personnage reste dans le monde, immobile,
+	// et il le reprend en revenant avec son jeton. Le délai court à partir du
+	// moment où le serveur constate la coupure : une coupure de moins de 10 s
+	// (cahier des charges, US-08) laisse au client le temps de la constater
+	// puis de revenir (calcul dans client/src/online/reconnect.ts).
+	ReconnectGrace time.Duration
+
+	Logger *slog.Logger
 
 	// OnRoundEnd reçoit chaque manche terminée avec au moins un joueur, pour
 	// le classement. Il est appelé par la goroutine du salon : il ne doit
@@ -93,8 +105,10 @@ type Room struct {
 	nextID     game.PlayerID
 	emptyTicks int
 	idleTicks  int
+	graceTicks int
 	floodTicks int
 	kicks      []kick
+	expired    []*member // places libérées à la fin du délai de reprise
 	scoreDirty bool
 	roundStart time.Time // heure de début de la manche en cours
 
@@ -107,6 +121,9 @@ type Room struct {
 
 type member struct {
 	s           *Session
+	token       protocol.Token // jeton de reprise, jamais journalisé
+	detached    bool           // coupé : place gardée jusqu'à la fin du délai
+	graceLeft   int            // ticks restants avant de libérer la place
 	queue       []game.Input
 	lastRecv    uint32 // dernier numéro accepté dans la file
 	lastApplied uint32 // dernier numéro appliqué au monde
@@ -124,6 +141,7 @@ type kick struct {
 type (
 	joinReq struct {
 		name  string
+		token protocol.Token
 		reply chan joinResult
 	}
 	joinResult struct {
@@ -138,7 +156,8 @@ type (
 		s *Session
 		t uint32
 	}
-	leaveMsg struct{ s *Session }
+	leaveMsg  struct{ s *Session }
+	detachMsg struct{ s *Session }
 )
 
 // New crée un salon, sans le démarrer : voir Run.
@@ -148,6 +167,9 @@ func New(cfg Config) *Room {
 	}
 	if cfg.IdleTimeout <= 0 {
 		cfg.IdleTimeout = defaultIdleTimeout
+	}
+	if cfg.ReconnectGrace <= 0 {
+		cfg.ReconnectGrace = defaultReconnectGrace
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
@@ -162,6 +184,7 @@ func New(cfg Config) *Room {
 		members:    map[game.PlayerID]*member{},
 		nextID:     1,
 		idleTicks:  max(1, int(math.Ceil(cfg.IdleTimeout.Seconds()*tickRate))),
+		graceTicks: max(1, int(math.Ceil(cfg.ReconnectGrace.Seconds()*tickRate))),
 		floodTicks: int(floodDuration.Seconds() * tickRate),
 		roundStart: time.Now(), // le monde démarre sa première manche tout de suite
 	}
@@ -200,7 +223,15 @@ func (r *Room) Run(ctx context.Context) {
 // Join fait entrer un joueur. Le pseudo doit respecter protocol.ValidName et
 // ne contenir aucun mot interdit ; un suffixe numérique départage les doublons.
 func (r *Room) Join(ctx context.Context, name string) (*Session, error) {
-	req := joinReq{name: name, reply: make(chan joinResult, 1)}
+	return r.Rejoin(ctx, name, protocol.Token{})
+}
+
+// Rejoin rend au joueur sa place si le jeton est celui d'un joueur du salon,
+// coupé ou non : même identifiant, même personnage, même score. Une connexion
+// encore ouverte avec ce jeton est fermée (CloseReplaced). Sinon, jeton nul,
+// inconnu ou expiré, c'est une entrée normale, comme Join.
+func (r *Room) Rejoin(ctx context.Context, name string, token protocol.Token) (*Session, error) {
+	req := joinReq{name: name, token: token, reply: make(chan joinResult, 1)}
 	select {
 	case r.inbox <- req:
 	case <-r.done:
@@ -242,6 +273,10 @@ func (r *Room) Stats() Stats {
 func (r *Room) handle(m any) {
 	switch m := m.(type) {
 	case joinReq:
+		if mb := r.byToken(m.token); mb != nil {
+			m.reply <- joinResult{r.resume(mb), nil}
+			break
+		}
 		s, err := r.join(m.name)
 		m.reply <- joinResult{s, err}
 	case inputMsg:
@@ -252,15 +287,88 @@ func (r *Room) handle(m any) {
 		}
 	case leaveMsg:
 		r.kicks = append(r.kicks, kick{m.s, protocol.CloseNormal, ""})
+	case detachMsg:
+		r.detach(m.s)
 	}
 	r.flush()
 }
 
+// member rend la place que tient la session, ou nil si elle ne la tient plus
+// (joueur sorti, coupé, ou place reprise par une autre connexion) : ses
+// messages tardifs sont alors ignorés.
 func (r *Room) member(s *Session) *member {
-	if mb := r.members[s.ID]; mb != nil && mb.s == s {
+	if mb := r.members[s.ID]; mb != nil && mb.s == s && !mb.detached {
 		return mb
 	}
 	return nil
+}
+
+// byToken rend la place qui porte ce jeton, ou nil. La comparaison se fait en
+// temps constant.
+func (r *Room) byToken(t protocol.Token) *member {
+	if t.IsZero() {
+		return nil
+	}
+	for _, mb := range r.members {
+		if subtle.ConstantTimeCompare(mb.token[:], t[:]) == 1 {
+			return mb
+		}
+	}
+	return nil
+}
+
+// detach garde la place d'un joueur dont la connexion s'est coupée : son
+// personnage reste dans le monde, sans input, jusqu'à son retour ou la fin du
+// délai de reprise.
+func (r *Room) detach(s *Session) {
+	mb := r.member(s)
+	if mb == nil {
+		return
+	}
+	mb.detached = true
+	mb.graceLeft = r.graceTicks
+	mb.queue = mb.queue[:0]
+	s.close(protocol.CloseGoingAway, "connexion coupée")
+	r.log.Info("joueur coupé, place gardée", "id", s.ID, "délai", r.cfg.ReconnectGrace)
+}
+
+// resume rend sa place au joueur sur une nouvelle connexion. Seul le transport
+// change : personnage, vie, munitions et score restent ceux du monde. Les
+// numéros d'input repartent de zéro avec la nouvelle connexion.
+func (r *Room) resume(mb *member) *Session {
+	old := mb.s
+	if !mb.detached {
+		old.close(protocol.CloseReplaced, "partie reprise par une autre connexion")
+	}
+	s := &Session{ID: old.ID, Name: old.Name, Resumed: true, room: r, out: make(chan []byte, outQueueSize), done: make(chan struct{})}
+	mb.s = s
+	mb.detached = false
+	mb.graceLeft = 0
+	// Nouvelle connexion, numéros d'input repartis de zéro. Les crédits aussi :
+	// reprendre sa place ne donne aucun input d'avance. Le compte des ticks de
+	// rafale, lui, continue : se reconnecter en boucle n'efface pas un flood.
+	mb.queue = mb.queue[:0]
+	mb.lastRecv, mb.lastApplied = 0, 0
+	mb.credits = 0
+	mb.overflow = false
+	r.sendReliable(mb, protocol.AppendWelcome(nil, protocol.Welcome{
+		PlayerID: s.ID,
+		Seed:     uint32(r.world.RoundSeed()),
+		Tick:     r.world.Tick(),
+		Token:    mb.token,
+	}))
+	r.scoreDirty = true
+	r.log.Info("joueur revenu", "id", s.ID)
+	return s
+}
+
+// newToken tire un jeton de reprise au hasard, jamais nul.
+func newToken() protocol.Token {
+	var t protocol.Token
+	for t.IsZero() {
+		_, _ = rand.Read(t[:]) // ne rend jamais d'erreur (Go 1.24 et plus)
+	}
+	return t
 }
 
 func (r *Room) join(name string) (*Session, error) {
@@ -276,7 +384,7 @@ func (r *Room) join(name string) (*Session, error) {
 		return nil, err // impossible : allocID rend un identifiant libre
 	}
 	s := &Session{ID: id, Name: name, room: r, out: make(chan []byte, outQueueSize), done: make(chan struct{})}
-	mb := &member{s: s, queue: make([]game.Input, 0, inputQueueSize)}
+	mb := &member{s: s, token: newToken(), queue: make([]game.Input, 0, inputQueueSize)}
 	r.members[id] = mb
 	i, _ := slices.BinarySearch(r.order, id)
 	r.order = slices.Insert(r.order, i, id)
@@ -285,6 +393,7 @@ func (r *Room) join(name string) (*Session, error) {
 		PlayerID: id,
 		Seed:     uint32(r.world.RoundSeed()),
 		Tick:     r.world.Tick(),
+		Token:    mb.token,
 	}))
 	r.scoreDirty = true
 	r.log.Info("joueur entré", "id", id, "joueurs", len(r.members))
@@ -343,6 +452,13 @@ func (r *Room) tick() bool {
 	// (une map Go se parcourt dans un ordre aléatoire), puis par numéro.
 	for _, id := range r.order {
 		mb := r.members[id]
+		if mb.detached {
+			// Place gardée sans connexion : aucun input, et un compte à rebours.
+			if mb.graceLeft--; mb.graceLeft <= 0 {
+				r.expired = append(r.expired, mb)
+			}
+			continue
+		}
 		mb.credits = min(mb.credits+rules.InputsPerTick(), maxCredits)
 		n := min(len(mb.queue), mb.credits)
 		for _, in := range mb.queue[:n] {
@@ -361,6 +477,10 @@ func (r *Room) tick() bool {
 			r.kicks = append(r.kicks, kick{mb.s, protocol.CloseFlood, "inputs en rafale"})
 		}
 	}
+	for _, mb := range r.expired {
+		r.removeMember(mb, protocol.CloseGoingAway, "pas revenu à temps")
+	}
+	r.expired = r.expired[:0]
 	// 2. La simulation pure.
 	r.world.Step(1 / float64(rules.TickRate))
 	events := r.world.DrainEvents()
@@ -416,6 +536,9 @@ func (r *Room) broadcastSnapshot(events []game.Event) {
 	snap := protocol.BuildSnapshot(r.world, events)
 	for _, id := range r.order {
 		mb := r.members[id]
+		if mb.detached {
+			continue
+		}
 		snap.LastSeq = mb.lastApplied
 		snap.Ammo = 0
 		if p, ok := r.world.Player(id); ok {
@@ -441,7 +564,9 @@ func (r *Room) broadcastScore() {
 	}
 	b := protocol.AppendScore(nil, score)
 	for _, id := range r.order {
-		r.sendReliable(r.members[id], b)
+		if mb := r.members[id]; !mb.detached {
+			r.sendReliable(mb, b)
+		}
 	}
 }
 
@@ -482,8 +607,15 @@ func (r *Room) flush() {
 }
 
 func (r *Room) remove(k kick) {
-	mb := r.member(k.s)
-	if mb == nil {
+	if mb := r.member(k.s); mb != nil {
+		r.removeMember(mb, k.code, k.reason)
+	}
+}
+
+// removeMember libère la place : le personnage quitte le monde et le jeton
+// ne vaut plus rien.
+func (r *Room) removeMember(mb *member, code int, reason string) {
+	if r.members[mb.s.ID] != mb {
 		return
 	}
 	r.world.RemovePlayer(mb.s.ID)
@@ -492,9 +624,9 @@ func (r *Room) remove(k kick) {
 		r.order = slices.Delete(r.order, i, i+1)
 	}
 	r.players.Store(int32(len(r.members)))
-	mb.s.close(k.code, k.reason)
+	mb.s.close(code, reason)
 	r.scoreDirty = true
-	r.log.Info("joueur sorti", "id", mb.s.ID, "code", k.code, "joueurs", len(r.members))
+	r.log.Info("joueur sorti", "id", mb.s.ID, "code", code, "raison", reason, "joueurs", len(r.members))
 }
 
 func (r *Room) shutdown() {
@@ -505,8 +637,9 @@ func (r *Room) shutdown() {
 
 // Session est la place d'un joueur dans un salon, vue par sa connexion.
 type Session struct {
-	ID   game.PlayerID
-	Name string // pseudo retenu, suffixe compris
+	ID      game.PlayerID
+	Name    string // pseudo retenu, suffixe compris
+	Resumed bool   // place reprise après une coupure, avec le jeton
 
 	room   *Room
 	out    chan []byte
@@ -537,6 +670,10 @@ func (s *Session) Ping(clientTime uint32) { s.send(pingMsg{s, clientTime}) }
 
 // Leave retire le joueur du salon.
 func (s *Session) Leave() { s.send(leaveMsg{s}) }
+
+// Detach signale une connexion coupée sans au revoir : le salon garde la
+// place du joueur pendant le délai de reprise.
+func (s *Session) Detach() { s.send(detachMsg{s}) }
 
 func (s *Session) send(m any) {
 	select {
