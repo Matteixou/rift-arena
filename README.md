@@ -80,8 +80,10 @@ d'architecture sont dans [`docs/architecture.md`](docs/architecture.md) et les l
       sont plus ou moins forts et placés à gauche ou à droite selon la distance.
       Bouton « Réglages » à l'accueil, Échap en partie : volume, touches de
       déplacement et de rechargement reconfigurables, gardés dans le navigateur.
-- [ ] Reste : la page itch.io (textes prêts dans [`docs/itch.md`](docs/itch.md))
-      et les mesures sur la vraie instance de Render.
+- [x] Mesure sur la vraie instance gratuite de Render : 30 ticks/s tenus avec
+      10 joueurs pendant 5 minutes (détails plus bas).
+- [ ] Reste : la page itch.io (textes et captures prêts dans
+      [`docs/itch.md`](docs/itch.md)).
 
 ### Mesures
 
@@ -109,7 +111,10 @@ L'instance gratuite de Render (0,1 vCPU) a été simulée avec un quota Docker
   snapshots plus réguliers ;
 - les inputs envoyés par deux ajoutent de la marge : avec `GOMAXPROCS=1`,
   5,9 % d'un cœur au lieu de 7,8 % (un essai chacun) ;
-- l'instance réelle reste à mesurer une fois en ligne.
+- sur la vraie instance (10 bots pendant 5 minutes, à travers internet), le
+  serveur tient 30 ticks/s sans déconnexion : tick de 1,3 ms au pire,
+  3,6 Ko/s par joueur, 13 Mo de mémoire
+  ([détails](docs/netcode.md#sur-la-vraie-instance-de-render)).
 
 ## Prérequis
 

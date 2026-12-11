@@ -216,7 +216,8 @@ de revenir, est dans [`shared/protocol.md`](../shared/protocol.md#reprise-après
 
 ## 9. Charge et instance gratuite de Render
 
-L'offre gratuite de Render donne 0,1 vCPU et 512 Mo. Mesuré le 2026-12-11 sur
+L'offre gratuite de Render donne 0,1 vCPU et 512 Mo ; le tableau de bord du
+service affiche, lui, une limite de 0,15 CPU. Mesuré le 2026-12-11 sur
 le commit `ddf6e24`, sur un PC de développement : le serveur dans Docker,
 bridé avec `--cpus=0.1 --memory=512m`, et les bots Go (`cmd/bot`, 60 inputs/s
 comme un vrai client) dans un autre conteneur. Critère fixé avant les essais :
@@ -307,8 +308,43 @@ lignes d'un même passage se comparent.
 - **Repli** prévu par le cahier des charges si l'instance réelle est plus
   lente : 6 joueurs par salon.
 - **Limites de la mesure** : le quota de Docker approche celui de Render sans
-  l'égaler ; l'instance réelle reste à mesurer une fois en ligne, avec la page
-  `/debug/metrics`.
+  l'égaler (0,1 vCPU, plus strict que les 0,15 affichés par Render). L'instance
+  réelle a été mesurée ensuite : voir
+  [Sur la vraie instance de Render](#sur-la-vraie-instance-de-render).
+
+### Sur la vraie instance de Render
+
+Mesuré le 2026-12-11 sur le service en ligne (offre gratuite, région de
+Francfort, commit `b1f4aa9`) : 10 bots dans un même salon pendant 5 minutes,
+lancés depuis un PC de développement, à travers internet. Pour l'essai, la
+limite de 3 connexions par adresse IP a été levée (`MAX_CONNS_PER_IP=10`),
+puis remise. Render réserve son graphique du CPU aux offres payantes : les
+chiffres viennent de `/debug/metrics`, relevé toutes les 5 s, et de ce que
+reçoivent les bots. Un bot seul, pendant 2 minutes juste après, sert de
+comparaison sans charge.
+
+| Mesure                                                      | 10 bots, 5 min                             | 1 bot, 2 min      |
+| ----------------------------------------------------------- | ------------------------------------------ | ----------------- |
+| Ticks du serveur par seconde                                | 30,00 pour chaque bot                      | 30,00             |
+| Temps de tick (médiane, plus long)                          | 0,03 ms, 1,3 ms (budget : 5 ms)            | 0,01 ms, 0,19 ms  |
+| Snapshots reçus par bot (médiane, pire)                     | 29,95/s, 29,3/s                            | 29,5/s            |
+| Erreurs, déconnexions                                       | 0                                          | 0                 |
+| Écart entre snapshots, 99e centile (médiane des bots, pire) | 108 ms, 113 ms                             | 91 ms             |
+| Écarts de plus de 100 ms                                    | 1,2 % des snapshots                        | 0,7 %             |
+| Plus long arrêt                                             | 2,7 à 6,5 s selon le bot                   | 4,0 s             |
+| Mémoire de Go (tas au plus, réservée)                       | 3,5 Mio, 12,6 Mio                          | 3,5 Mio, 12,6 Mio |
+| Trafic sortant (charge utile WebSocket)                     | 36 Ko/s pour le salon, 3,6 Ko/s par joueur | 0,7 Ko/s          |
+
+- **Le critère du cahier des charges est tenu** : 30 ticks/s avec 10 joueurs
+  sur l'instance gratuite, sans déconnexion. Le tick le plus long (1,3 ms)
+  reste près de 4 fois sous le budget de 5 ms.
+- **Les longs arrêts ne viennent pas de la charge** : le bot seul en subit
+  aussi un de 4 s, et le serveur n'a perdu aucun tick. Ils se produisent sur le
+  trajet entre le PC de test et Render (internet ou proxy de Render).
+- **La charge pèse peu sur la régularité** : 108 ms au 99e centile contre
+  91 ms pour le bot seul, et 1,2 % d'écarts de plus de 100 ms contre 0,7 %. Un
+  essai chacun, à quelques minutes d'écart : le réseau peut expliquer une
+  partie de la différence.
 
 ## 10. En V2
 
