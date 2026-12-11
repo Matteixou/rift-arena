@@ -114,8 +114,9 @@ git commit --amend --reset-author --no-edit
 4. **Environment Variables** : `VITE_SERVER_URL` = l'adresse Render, en
    `https://`, sans `/` à la fin, pour Production et Preview.
 5. **Deploy**, puis relever l'adresse de production dans **Settings →
-   Domains**, en principe `https://rift-arena.vercel.app`. Si elle est
-   différente, la mettre à la place de `https://rift-arena.vercel.app` dans
+   Domains**. Vercel ajoute un suffixe quand le nom est déjà pris : pour ce
+   projet, c'est `https://rift-arena-gamma.vercel.app`, `rift-arena.vercel.app`
+   appartenant à un autre site. Recopier l'adresse exacte dans
    `ALLOWED_ORIGINS` ([`render.yaml`](../render.yaml)) et pousser.
 6. Ouvrir cette adresse : le jeu doit se charger et créer un salon. Les tests de
    l'étape 6 s'y font de la même façon, avec un lien de salon direct et
@@ -298,15 +299,15 @@ change à chaque lancement du tunnel.
 - Si Render demande une carte à l'inscription.
 - La clé API créée depuis la page web d'itch.io : la documentation de butler
   parle de celle que crée `butler login`.
-- La construction du client sur les serveurs de Vercel : la même commande
-  marche sur une copie propre du dépôt, mais pas encore chez Vercel.
-- L'adresse de production exacte que Vercel donnera au projet.
 - Le classement contre Neon : il a été testé avec PostgreSQL 17 dans Docker,
   pas encore avec une vraie base Neon. Si Neon demande une carte à
   l'inscription.
 - Si Render accepte `DATABASE_URL` vide à la création du Blueprint, et s'il
   garde la valeur réglée dans **Environment** à chaque push : sa documentation
   dit seulement qu'il ne demande ces variables qu'à la création.
+- Le gain de `GOMAXPROCS=1` sur la vraie instance : il a été mesuré sous un
+  quota Docker de 0,1 vCPU, qui approche celui de Render sans l'égaler. Une
+  fois en ligne, comparer le temps de tick de `/debug/metrics` avec et sans.
 
 ## Sources
 

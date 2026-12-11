@@ -40,8 +40,9 @@ ensuite la latence de trois façons, une par problème :
 
 ## 2. Un input = un pas fixe
 
-Le client envoie **60 inputs par seconde**, quelle que soit sa fréquence
-d'images, et chaque input déplace le joueur d'un pas fixe de 1/60 s (4 unités).
+Le client produit **60 inputs par seconde**, quelle que soit sa fréquence
+d'images, et les envoie par deux : 30 messages par seconde. Chaque input
+déplace le joueur d'un pas fixe de 1/60 s (4 unités).
 La distance parcourue ne dépend que du nombre d'inputs, jamais du temps
 écoulé. Le client et le serveur font donc exactement le même calcul.
 
@@ -213,7 +214,103 @@ Les numéros d'input recommencent à 1 sur la nouvelle connexion.
 Le détail des délais, et pourquoi une coupure de 10 s laisse toujours le temps
 de revenir, est dans [`shared/protocol.md`](../shared/protocol.md#reprise-après-une-coupure).
 
-## 9. En V2
+## 9. Charge et instance gratuite de Render
+
+L'offre gratuite de Render donne 0,1 vCPU et 512 Mo. Mesuré le 2026-12-11 sur
+le commit `ddf6e24`, sur un PC de développement : le serveur dans Docker,
+bridé avec `--cpus=0.1 --memory=512m`, et les bots Go (`cmd/bot`, 60 inputs/s
+comme un vrai client) dans un autre conteneur. Critère fixé avant les essais :
+chaque bot reçoit au moins 98 % des 30 snapshots/s, sans déconnexion. Les
+derniers essais relèvent aussi les ticks du serveur par seconde (d'après les
+snapshots reçus) et l'écart entre deux snapshots, qui montrent les à-coups
+qu'un simple compte cache.
+
+**Ce que coûtent 10 joueurs**, sans bridage, selon le nombre de fils que Go
+s'autorise (`GOMAXPROCS`) :
+
+| `GOMAXPROCS`                           | CPU du conteneur (médiane) |
+| -------------------------------------- | -------------------------- |
+| 1                                      | 7,8 % d'un cœur            |
+| 2 (ce que Go choisit sous 0,1 vCPU)    | 9,5 %                      |
+| 16 (par défaut sur la machine de test) | 13,7 %                     |
+
+Le profil (pprof, `GOMAXPROCS=1`) répartit ce temps ainsi : lecture des inputs
+51 %, envoi des snapshots 28 %, ordonnanceur de Go 15 %, le tick du salon
+environ 2 %. Un tick prend 0,09 ms en médiane : le CPU part dans les 600
+messages reçus et les 300 envoyés chaque seconde, pas dans la simulation.
+Depuis que les inputs partent par deux, le serveur n'en reçoit plus que 300.
+
+**Sous 0,1 vCPU, premier passage** (2 minutes par essai, un essai chacun,
+avant l'ajout des écarts et des ticks/s) : indicatif seulement, la mesure
+varie d'un essai à l'autre près de la limite.
+
+| Joueurs | Snapshots/s par bot | CPU                |
+| ------- | ------------------- | ------------------ |
+| 4       | 29,9                | 5,3 %              |
+| 6       | 29,9                | 8,1 %              |
+| 8       | 29,4                | 8,1 %              |
+| 10      | 29,3                | 10,2 %, au plafond |
+
+**Sous 0,1 vCPU, second passage** (10 joueurs, 3 minutes par essai, réglages
+alternés) :
+
+| Essai                     | Snapshots/s par bot | Ticks/s | Écart entre snapshots (99e centile, pire) | CPU               |
+| ------------------------- | ------------------- | ------- | ----------------------------------------- | ----------------- |
+| Par défaut, essai a       | 30,0                | 29,96   | 55 ms, 92 ms                              | 9,9 %, au plafond |
+| Par défaut, essai b       | 29,9                | 29,91   | 52 ms, 103 ms                             | 9,9 %, au plafond |
+| `GOMAXPROCS=1`, essai a   | 30,0                | 29,99   | 36 ms, 98 ms                              | 7,9 %             |
+| `GOMAXPROCS=1`, essai b   | 30,0                | 30,00   | 36 ms, 82 ms                              | 6,5 %             |
+| 30 messages d'input/s (1) | 29,9                | 29,96   | 37 ms, 158 ms                             | 6,9 %             |
+
+(1) Les bots envoient 30 messages par seconde au lieu de 60, ce que donnerait
+deux inputs par message ; `GOMAXPROCS` par défaut ; un seul essai.
+
+**Sous 0,1 vCPU, troisième passage**, sur le commit `410e7cd` qui envoie les
+inputs par deux (10 joueurs, 3 minutes par essai, même méthode) :
+
+| Essai                                     | Snapshots/s par bot | Écart entre snapshots (99e centile, pire) | CPU   |
+| ----------------------------------------- | ------------------- | ----------------------------------------- | ----- |
+| 1 input par message, `GOMAXPROCS=1`       | 29,9                | 50 ms, 109 ms                             | 7,8 % |
+| 2 inputs par message, `GOMAXPROCS=1`      | 29,8                | 41 ms, 118 ms                             | 5,9 % |
+| 2 inputs par message, par défaut, essai a | 29,9                | 40 ms, 161 ms                             | 6,3 % |
+| 2 inputs par message, par défaut, essai b | 29,9                | 49 ms, 908 ms                             | 7,5 % |
+
+Le second essai de chaque réglage `GOMAXPROCS=1` a été écarté : la machine de
+test s'y est figée 1,7 et 2,7 s, quel que soit le réglage. L'arrêt de 908 ms
+de l'essai b n'a pas été expliqué (machine ou serveur). Le même réglage donne
+des écarts plus longs qu'au passage précédent (50 ms contre 36 ms au 99e
+centile) : la machine de test n'était pas dans le même état, et seules les
+lignes d'un même passage se comparent.
+
+- **Un input par message, réglage par défaut : 10 joueurs sont à la limite**.
+  Le CPU reste collé au plafond,
+  le premier passage était sous le seuil, et un tick a mis jusqu'à 52 ms quand
+  le quota était épuisé (le budget est de 33 ms).
+- **`GOMAXPROCS=1` rend de la marge sans toucher au code** : un seul fil évite
+  les réveils entre fils de l'ordonnanceur de Go. La consommation baisse
+  d'environ 20 à 35 % et les snapshots arrivent plus régulièrement.
+- **Deux inputs par message** : avec `GOMAXPROCS=1`, 5,9 % d'un cœur au lieu
+  de 7,8 %, et 41 ms au 99e centile au lieu de 50 ms (un essai chacun). Le
+  serveur lit moitié moins de messages, le premier poste du profil. Même le
+  réglage par défaut quitte alors le plafond (6,3 et 7,5 %), mais c'est lui qui
+  a les arrêts les plus longs (161 ms, et 908 ms une fois).
+- **Le pire écart reste long partout** : de 82 à 118 ms dans les essais bridés
+  avec `GOMAXPROCS=1`, soit autant que le retard d'interpolation de 100 ms. Les
+  autres joueurs peuvent alors marquer un court arrêt à l'écran.
+- **Retenu** : `GOMAXPROCS=1`, réglé dans [`render.yaml`](../render.yaml), et
+  deux inputs par message. Ensemble : 5,9 % d'un cœur pour 10 joueurs, sous un
+  plafond de 10 % (un essai).
+- **Mémoire** : 9 à 11 Mio pour le conteneur. Sur 10 minutes à 20 joueurs
+  (2 salons de 10, sans bridage), Go réserve 23,5 puis 23,8 Mio : loin des
+  100 Mio du cahier des charges, sans fuite visible. Les 20 bots ont reçu
+  30,0 snapshots/s, pour 30 % d'un cœur avec `GOMAXPROCS=16`.
+- **Repli** prévu par le cahier des charges si l'instance réelle est plus
+  lente : 6 joueurs par salon.
+- **Limites de la mesure** : le quota de Docker approche celui de Render sans
+  l'égaler ; l'instance réelle reste à mesurer une fois en ligne, avec la page
+  `/debug/metrics`.
+
+## 10. En V2
 
 - **Plafond de rembobinage** : vérifier les 400 ms en partie réelle, avec des
   joueurs à 100–200 ms, ou lier le plafond au ping mesuré du tireur.
@@ -223,9 +320,6 @@ de revenir, est dans [`shared/protocol.md`](../shared/protocol.md#reprise-après
 - **Transport non fiable** (WebTransport, datagrammes) : un snapshot perdu
   serait simplement remplacé par le suivant, au lieu de bloquer tous les autres
   le temps de la retransmission TCP.
-- **Deux inputs par message** : le serveur ferait moitié moins de lectures. Avec
-  10 bots, le conteneur prenait 15 % d'un cœur alors qu'un tick ne coûte que
-  0,07 ms.
 - **Snapshots par différence** et **joueurs visibles seulement** : moins de
   bande passante, et la fin du wallhack.
 - **Rejeu des manches** (US-13) : la simulation est déjà déterministe, et

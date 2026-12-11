@@ -37,6 +37,12 @@ services:
       # (3 onglets sur le PC, puis un téléphone en données mobiles).
       - key: CLIENT_IP_HEADER
         value: True-Client-IP
+      # Un seul fil pour Go. L'offre gratuite donne 0,1 vCPU ; Go en prendrait 2,
+      # et leurs réveils mutuels coûtent du CPU. Mesuré sous un quota Docker
+      # équivalent, 10 joueurs : 9,9 % d'un cœur (au plafond) par défaut, 6,5 à
+      # 7,9 % avec 1. Détails : docs/netcode.md, section 9.
+      - key: GOMAXPROCS
+        value: '1'
       # Base du classement global (Neon), facultative : la chaîne de connexion
       # directe, secrète, ne s'écrit jamais ici. Render la demande seulement à
       # la création du Blueprint ; ensuite, elle se règle dans Environment.

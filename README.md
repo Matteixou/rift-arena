@@ -6,6 +6,10 @@ le temps réel et le netcode (prédiction, interpolation, compensation de lag).
 
 ## État
 
+**Jouer :** [rift-arena-gamma.vercel.app](https://rift-arena-gamma.vercel.app).
+Le serveur gratuit se met en veille quand personne ne joue : le premier
+chargement peut prendre une minute.
+
 **Étape 5 : test dans un vrai navigateur.** Le serveur Go fait tourner
 les salons à 30 ticks/s ; le client se connecte en WebSocket, prédit ses propres
 déplacements, interpole les autres joueurs, et le serveur juge chaque tir sur
@@ -14,7 +18,9 @@ manche de 3 min avec score et réapparition, et tout observer avec `?debug=1`.
 Chaque manche terminée est enregistrée dans PostgreSQL, et l'accueil affiche
 les meilleurs scores du jour et de la semaine. Un test Playwright joue une
 partie dans Chromium à chaque passage de la CI.
-Les choix du netcode sont expliqués dans [`docs/netcode.md`](docs/netcode.md). Le cahier des charges est dans
+Les choix du netcode sont expliqués dans [`docs/netcode.md`](docs/netcode.md), les schémas
+d'architecture sont dans [`docs/architecture.md`](docs/architecture.md) et les licences dans
+[`CREDITS.md`](CREDITS.md). Le cahier des charges est dans
 [`docs/cahier-des-charges.md`](docs/cahier-des-charges.md).
 
 - [x] Simulation pure en Go (`server/internal/game`) : déplacement, collisions,
@@ -55,16 +61,25 @@ Les choix du netcode sont expliqués dans [`docs/netcode.md`](docs/netcode.md). 
       Migrations goose appliquées au démarrage, requêtes typées par sqlc, pgx.
       Facultatif : sans `DATABASE_URL`, le jeu tourne sans classement.
 - [x] Image Docker du serveur : 24 Mo.
-- [x] Déploiement préparé, pas encore en ligne : [`render.yaml`](render.yaml)
-      pour le serveur, [`client/vercel.json`](client/vercel.json) pour le
-      client, publication sur itch.io dans la CI, guide pas à pas dans
+- [x] En ligne : le client sur Vercel
+      ([rift-arena-gamma.vercel.app](https://rift-arena-gamma.vercel.app),
+      [`client/vercel.json`](client/vercel.json)), le serveur sur l'offre
+      gratuite de Render ([`render.yaml`](render.yaml)), publication sur
+      itch.io dans la CI, guide pas à pas dans
       [`docs/deploiement.md`](docs/deploiement.md).
 - [x] Reconnexion automatique (US-08) : après une coupure de moins de 10 s, le
       joueur reprend sa place (position, vie, munitions, score) grâce à un
       jeton de reprise reçu à l'entrée. Le serveur garde la place 15 s, le
       client réessaie pendant 20 s derrière un bandeau « Connexion perdue ».
       Détails dans [`shared/protocol.md`](shared/protocol.md).
-- [ ] Étape suivante : mise en ligne.
+- [x] Bruitages et réglages (US-10) : 12 sons synthétisés dans le code (tirs
+      des 3 armes, touche, élimination, dégâts, mort, rechargement, chargeur
+      vide, réapparition, début et fin de manche). Les tirs des autres joueurs
+      sont plus ou moins forts et placés à gauche ou à droite selon la distance.
+      Bouton « Réglages » à l'accueil, Échap en partie : volume, touches de
+      déplacement et de rechargement reconfigurables, gardés dans le navigateur.
+- [ ] Reste : la page itch.io (textes prêts dans [`docs/itch.md`](docs/itch.md))
+      et les mesures sur la vraie instance de Render.
 
 ### Mesures
 
@@ -79,16 +94,20 @@ Les choix du netcode sont expliqués dans [`docs/netcode.md`](docs/netcode.md). 
 | Rembobinage demandé par le client (médiane)                  | 133 ms sans latence ajoutée, 290 ms à +150 ms : plus que les 200 ms du cahier des charges, d'où le plafond relevé à 400 ms                                |
 | Cible qui se déplace, tireur à +150 ms                       | 71 % des balles touchent avec la compensation (plafond 400 ms), 41 % avec le plafond de 200 ms du cahier des charges, 19 % sans                           |
 
-Ces mesures viennent d'un PC de développement, avec le serveur dans Docker :
-l'instance gratuite de Render (0,1 vCPU) reste à mesurer. Deux points à
-surveiller là-bas :
+Ces mesures viennent d'un PC de développement, avec le serveur dans Docker.
+L'instance gratuite de Render (0,1 vCPU) a été simulée avec un quota Docker
+(détails dans [`docs/netcode.md`](docs/netcode.md#9-charge-et-instance-gratuite-de-render)) :
 
-- le conteneur prenait 15 % d'un cœur avec 10 bots, alors qu'un tick ne coûte
-  que 0,07 ms : l'essentiel part sans doute dans les 600 lectures d'inputs et
-  les 300 envois de snapshots par seconde (non profilé). Regrouper deux inputs
-  par message diviserait les lectures par deux ;
-- le pire tick (3,4 ms) est un pic isolé, pas la norme. Sur une machine 10 fois
-  plus lente, ce même pic dépasserait le budget de 5 ms.
+- avec un input par message et le réglage par défaut, 6 joueurs tiennent et
+  10 sont à la limite, le CPU collé au plafond ;
+- le CPU part dans les messages (lire les inputs : la moitié du temps), pas
+  dans la simulation (0,09 ms par tick) ;
+- avec `GOMAXPROCS=1`, réglé dans [`render.yaml`](render.yaml), 10 joueurs
+  tiennent avec de la marge : 6,5 à 7,9 % d'un cœur au lieu de 9,9 %, et des
+  snapshots plus réguliers ;
+- les inputs envoyés par deux ajoutent de la marge : avec `GOMAXPROCS=1`,
+  5,9 % d'un cœur au lieu de 7,8 % (un essai chacun) ;
+- l'instance réelle reste à mesurer une fois en ligne.
 
 ## Prérequis
 
@@ -206,10 +225,11 @@ client/                 TypeScript + Vite + PixiJS
   src/game/             port TS du déplacement, carte, règles (sans hasard ni horloge)
   src/net/              codec, socket et latence simulée, prédiction, interpolation, API
   src/online/           partie en ligne : état du client, session, mesures de debug
-  src/input/            clavier et souris
+  src/input/            clavier et souris, touches reconfigurables
+  src/audio/            bruitages synthétisés et lecteur WebAudio
   src/local/            boucle à pas fixe de l'aperçu local
   src/render/           PixiJS : carte, joueurs, caméra
-  src/ui/               salon, classement, HUD, page de debug
+  src/ui/               salon, classement, HUD, réglages, page de debug
   src/e2e/              test de bout en bout contre un vrai serveur, client sans rendu
   playwright/           parcours d'un joueur dans Chromium
 shared/                 partagé client/serveur
@@ -220,6 +240,8 @@ shared/                 partagé client/serveur
 docker/Dockerfile       image du serveur
 scripts/gen-map.mjs     générateur de la carte de départ
 docs/netcode.md         choix du netcode, mesures et pistes de V2
+docs/architecture.md    schémas d'architecture (Mermaid)
+docs/itch.md            textes de la page itch.io, prêts à coller
 ```
 
 Le cahier des charges prévoyait `internal/net` pour le WebSocket et le codec.
@@ -229,7 +251,7 @@ est réparti entre `internal/server` (WebSocket) et `internal/protocol` (codec).
 ## Netcode en bref
 
 Le serveur est seul juge : le client n'envoie que ses touches, sa visée et son
-arme, 60 fois par seconde, numérotées. Le serveur les applique à 30 ticks/s et
+arme, 60 fois par seconde, numérotées et envoyées par deux. Le serveur les applique à 30 ticks/s et
 renvoie à chaque tick un snapshot qui dit quel input il a traité en dernier. Le
 client déplace son joueur tout de suite avec la même fonction que le serveur
 (prédiction) ; à chaque snapshot, il repart de la position du serveur et rejoue
@@ -252,7 +274,8 @@ que je changerais en V2 sont dans [`docs/netcode.md`](docs/netcode.md).
   le serveur stocke exactement ce qu'il envoie, et le déplacement, entier, donne
   le même résultat en Go et en TypeScript, au bit près.
 - **Un input = un pas fixe de 1/60 s.** Le client produit 60 inputs/s quel que
-  soit son nombre d'images par seconde ; le serveur en consomme 2 par tick à
+  soit son nombre d'images par seconde, et les envoie par deux (30 messages/s,
+  moitié moins de travail pour le serveur) ; le serveur en consomme 2 par tick à
   30 Hz, avec un budget à crédits qui absorbe les à-coups du réseau sans
   permettre d'aller plus vite. Détails dans [`shared/protocol.md`](shared/protocol.md).
 - **Une goroutine par salon, sans mutex sur le monde.** Les connexions envoient
@@ -287,6 +310,16 @@ que je changerais en V2 sont dans [`docs/netcode.md`](docs/netcode.md).
   joueurs mais pas les balles.
 - **Couleurs des joueurs** tirées de la palette Okabe-Ito, lisible par les
   personnes daltoniennes.
+- **Bruitages synthétisés dans le code** plutôt que des fichiers faits avec
+  jsfxr : un petit synthétiseur maison, dans le même esprit (formes d'onde,
+  glissement de fréquence, enveloppe, bruit à graine), fabrique les 12 sons au
+  premier clic. Aucun fichier à charger ni à créditer, et chaque son se règle
+  dans [`client/src/audio/sounds.ts`](client/src/audio/sounds.ts).
+- **Pas de sensibilité de visée** (US-10). La visée suit le curseur de la
+  souris, sans capture du pointeur : il n'y a pas de mouvement relatif à
+  multiplier, et la vitesse du curseur se règle dans le système. Le panneau
+  des réglages le dit. Une sensibilité aurait un sens avec une visée capturée
+  (Pointer Lock), à envisager en V2.
 
 ## Valeurs fixées faute de précision dans le cahier des charges
 
