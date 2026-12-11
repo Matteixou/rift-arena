@@ -282,9 +282,10 @@ change à chaque lancement du tunnel.
 
 ## Pas encore vérifié
 
-- Une CI entièrement verte sur GitHub. La première exécution a échoué sur la
-  recherche de secrets, qui ne sait pas analyser un tout premier push, et sur un
-  seuil trop strict du test de bout en bout, corrigé depuis.
+- Le test Playwright sur la CI GitHub (job « Bout en bout ») : il passe en
+  local, y compris sans carte graphique, mais n'a pas encore tourné sur GitHub.
+  Il bloque la publication et le redéploiement comme les autres tests ; en cas
+  d'échec, ses traces sont dans l'artefact `playwright-report` du run.
 - L'en-tête qui porte l'adresse des joueurs chez Render : Render ne le documente
   pas, d'où le test 3.
 - L'origine exacte de l'iframe d'itch.io : sa documentation ne la donne pas,

@@ -6,13 +6,14 @@ le temps réel et le netcode (prédiction, interpolation, compensation de lag).
 
 ## État
 
-**Étape 4 : classement global.** Le serveur Go fait tourner
+**Étape 5 : test dans un vrai navigateur.** Le serveur Go fait tourner
 les salons à 30 ticks/s ; le client se connecte en WebSocket, prédit ses propres
 déplacements, interpole les autres joueurs, et le serveur juge chaque tir sur
 ce que le tireur voyait. On peut créer un salon, partager son lien, jouer une
 manche de 3 min avec score et réapparition, et tout observer avec `?debug=1`.
 Chaque manche terminée est enregistrée dans PostgreSQL, et l'accueil affiche
-les meilleurs scores du jour et de la semaine.
+les meilleurs scores du jour et de la semaine. Un test Playwright joue une
+partie dans Chromium à chaque passage de la CI.
 Les choix du netcode sont expliqués dans [`docs/netcode.md`](docs/netcode.md). Le cahier des charges est dans
 [`docs/cahier-des-charges.md`](docs/cahier-des-charges.md).
 
@@ -40,6 +41,12 @@ Les choix du netcode sont expliqués dans [`docs/netcode.md`](docs/netcode.md). 
       serveur rembobine les cibles à cet instant (1 s d'historique, plafond de
       400 ms), au dixième près de ce que le client affichait.
 - [x] Bots Go (`cmd/bot`) : adversaires pour tester seul, et test de charge.
+- [x] Test Playwright (`client/playwright`) : dans Chromium, contre le client
+      construit et un vrai serveur, Alice crée un salon, Bruno le rejoint par
+      son lien, Alice tire (le serveur décompte la balle), puis un tireur
+      piloté par le test l'élimine : écran d'élimination, fil des éliminations
+      et tableau des scores sont vérifiés. Sans carte graphique, WebGL passe par
+      SwiftShader ; 5 passages sur 5 en local.
 - [x] Classement global (cahier des charges, section 7) : à la fin de chaque
       manche, le serveur écrit la manche et les scores dans une transaction,
       depuis une file d'arrière-plan qui ne fait jamais attendre le salon.
@@ -52,7 +59,7 @@ Les choix du netcode sont expliqués dans [`docs/netcode.md`](docs/netcode.md). 
       pour le serveur, [`client/vercel.json`](client/vercel.json) pour le
       client, publication sur itch.io dans la CI, guide pas à pas dans
       [`docs/deploiement.md`](docs/deploiement.md).
-- [ ] Étapes suivantes : mise en ligne, reconnexion, Playwright.
+- [ ] Étapes suivantes : mise en ligne, reconnexion.
 
 ### Mesures
 
@@ -161,6 +168,11 @@ RIFT_E2E_SERVER=http://localhost:8080 pnpm exec vitest run src/e2e --silent=fals
 # Plus la mesure des balles qui touchent une cible mobile (1 min de plus)
 RIFT_E2E_SERVER=http://localhost:8080 RIFT_E2E_MEASURE=1 pnpm exec vitest run src/e2e --silent=false
 
+# Parcours d'un joueur dans Chromium (Playwright), 3 connexions : construit le client,
+# le sert sur :4173 avec « vite preview » et joue contre le serveur de :8080.
+pnpm exec playwright install --only-shell chromium   # une fois, environ 300 Mo
+RIFT_E2E_SERVER=http://localhost:8080 pnpm e2e:browser
+
 # Carte : repartir d'une base générée (ensuite, éditer shared/maps/arena.json dans Tiled)
 node scripts/gen-map.mjs
 ```
@@ -193,7 +205,8 @@ client/                 TypeScript + Vite + PixiJS
   src/local/            boucle à pas fixe de l'aperçu local
   src/render/           PixiJS : carte, joueurs, caméra
   src/ui/               salon, classement, HUD, page de debug
-  src/e2e/              test de bout en bout contre un vrai serveur
+  src/e2e/              test de bout en bout contre un vrai serveur, client sans rendu
+  playwright/           parcours d'un joueur dans Chromium
 shared/                 partagé client/serveur
   config.json           règles : joueur, manche, armes, plafond de rembobinage
   maps/arena.json       carte (format JSON de Tiled)

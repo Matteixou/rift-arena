@@ -126,6 +126,24 @@ jobs:
       - name: Partie de bout en bout
         working-directory: client
         run: RIFT_E2E_SERVER=http://localhost:8080 pnpm exec vitest run src/e2e --silent=false
+      # Le parcours d'un joueur dans Chromium, contre le client construit :
+      # créer un salon, le rejoindre par son lien, tirer, voir une élimination
+      # dans le HUD. Sans carte graphique, WebGL passe par SwiftShader.
+      - name: Chromium pour Playwright
+        working-directory: client
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Parcours dans le navigateur (Playwright)
+        working-directory: client
+        run: RIFT_E2E_SERVER=http://localhost:8080 pnpm exec playwright test
+      - name: Rapport Playwright (traces des essais ratés)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            client/playwright-report
+            client/test-results
+          retention-days: 7
       - name: Journal du serveur
         if: always()
         run: cat "$RUNNER_TEMP/server.log"

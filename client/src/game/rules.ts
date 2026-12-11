@@ -1,4 +1,6 @@
-import config from '@shared/config.json';
+// « with { type: 'json' } » : exigé par Node, qui charge ce fichier dans le
+// test Playwright ; Vite l'accepte aussi.
+import config from '@shared/config.json' with { type: 'json' };
 
 /** Subdivisions d'une unité : les positions sont des entiers en dixièmes d'unité. */
 export const FIXED_SCALE = 10;
