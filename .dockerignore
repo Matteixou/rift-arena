@@ -1,0 +1,8 @@
+# Seuls server/ et shared/ entrent dans l'image du serveur.
+*
+!server/
+!shared/config.json
+!shared/maps/arena.json
+server/bin
+**/*_test.go
+**/testdata

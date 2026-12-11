@@ -1,0 +1,238 @@
+import type { Ticker } from 'pixi.js';
+import { radiansToAngle } from '../game/angle';
+import type { GameMap } from '../game/map';
+import { FIXED_SCALE, moveParams, RULES } from '../game/rules';
+import { Controls, movementKeyLabels } from '../input/controls';
+import { fetchServerMetrics, roomSocketUrl } from '../net/api';
+import { encodeJoin, Flag, Phase } from '../net/protocol';
+import { GameSocket, type LinkConditions } from '../net/socket';
+import type { PlayerView, Scene } from '../render/scene';
+import { DebugPanel, type DebugSettings } from '../ui/debugPanel';
+import { GameHud } from '../ui/gameHud';
+import { renderDelayMs } from './debugStats';
+import { OnlineGame } from './onlineGame';
+
+/** Relevé des mesures du serveur par la page de debug. */
+const METRICS_INTERVAL_MS = 2000;
+
+export interface SessionOptions {
+  server: string;
+  code: string;
+  name: string;
+  map: GameMap;
+  scene: Scene;
+  host: HTMLElement;
+  conditions: LinkConditions;
+  predict: boolean;
+  /** Page de debug réseau (?debug=1). */
+  debug: boolean;
+  roomLink: string;
+  /** Appelé quand le serveur a accepté le joueur. */
+  onStart: () => void;
+  /** Appelé à la fin de la connexion, avec le code de fermeture. */
+  onEnd: (code: number, started: boolean) => void;
+}
+
+/** Une connexion à un salon : socket, partie, commandes, HUD et rendu. */
+export function startSession(o: SessionOptions): void {
+  const socket = new GameSocket(roomSocketUrl(o.server, o.code));
+  socket.conditions = o.conditions;
+  const game = new OnlineGame(o.map, RULES, moveParams(RULES), (b) => {
+    socket.send(b);
+  });
+  game.predictor.enabled = o.predict;
+
+  let controls: Controls | null = null;
+  let hud: GameHud | null = null;
+  let debug: DebugPanel | null = null;
+  let ghosts = false;
+  let metricsTimer: ReturnType<typeof setInterval> | undefined;
+  const metricsAbort = new AbortController();
+  let frames = 0;
+  let elapsed = 0;
+  let fps = 0;
+
+  const tick = (ticker: Ticker): void => {
+    if (!controls || !hud) return;
+    const c = controls;
+    // Position du joueur local : prédite, interpolée entre deux pas d'input.
+    const a = game.alpha;
+    const p = game.predictor;
+    const x = (p.prevX + (p.x - p.prevX) * a) / FIXED_SCALE;
+    const y = (p.prevY + (p.y - p.prevY) * a) / FIXED_SCALE;
+
+    // Temps réel écoulé : deltaMS de Pixi est plafonné à 100 ms, et une image
+    // lente ferait prendre du retard à l'horloge du réseau.
+    game.update(ticker.elapsedMS, () => {
+      const s = c.sample();
+      const self = o.scene.toScreen(game.predictor.x / FIXED_SCALE, game.predictor.y / FIXED_SCALE);
+      const angle = radiansToAngle(Math.atan2(s.pointerY - self.y, s.pointerX - self.x));
+      return { buttons: s.buttons, weapon: s.weapon, angle };
+    });
+
+    o.scene.follow(x, y);
+    const views: PlayerView[] = game.remotePlayers().map((r) => ({
+      id: r.id,
+      x: r.x / FIXED_SCALE,
+      y: r.y / FIXED_SCALE,
+      angle: r.angle,
+      name: game.nameOf(r.id),
+      colorIndex: r.id - 1,
+      health: r.health,
+      dead: (r.flags & Flag.Dead) !== 0,
+      shielded: (r.flags & Flag.Protected) !== 0,
+      weapon: r.weapon,
+      reloading: (r.flags & Flag.Reloading) !== 0,
+    }));
+    const self = game.self;
+    const state = c.peek();
+    o.scene.aimAt(state.pointerX, state.pointerY);
+    if (self && game.selfId !== null) {
+      const screen = o.scene.toScreen(x, y);
+      views.push({
+        id: self.id,
+        x,
+        y,
+        angle: Math.atan2(state.pointerY - screen.y, state.pointerX - screen.x),
+        name: game.nameOf(self.id),
+        colorIndex: self.id - 1,
+        health: self.health,
+        dead: (self.flags & Flag.Dead) !== 0,
+        shielded: (self.flags & Flag.Protected) !== 0,
+        weapon: self.weapon,
+        reloading: (self.flags & Flag.Reloading) !== 0,
+        self: true,
+      });
+    }
+    o.scene.drawPlayers(views);
+    o.scene.drawTracers(game.tracers);
+    o.scene.drawMarkers(game.markers);
+    o.scene.drawGhosts(
+      ghosts
+        ? game.serverPositions().map((s) => ({
+            x: s.x / FIXED_SCALE,
+            y: s.y / FIXED_SCALE,
+            colorIndex: s.id - 1,
+          }))
+        : [],
+      RULES.player.hitRadius,
+    );
+
+    frames++;
+    elapsed += ticker.elapsedMS;
+    if (elapsed >= 500) {
+      fps = Math.round((frames * 1000) / elapsed);
+      frames = 0;
+      elapsed = 0;
+    }
+    const snap = game.latest;
+    hud.update({
+      fps,
+      ping: game.ping,
+      playing: snap?.phase !== Phase.Intermission,
+      timeLeft: (snap?.timeLeft ?? 0) / 10,
+      health: self?.health ?? 0,
+      maxHealth: RULES.player.maxHealth,
+      weapon: self?.weapon ?? game.weapon,
+      ammo: snap?.ammo ?? 0,
+      reloading: self ? (self.flags & Flag.Reloading) !== 0 : false,
+      deadFor: game.deadFor,
+      respawnDelay: RULES.player.respawnDelay,
+      killerName: game.killerName,
+      feed: game.feed,
+      scores: game.scores,
+      selfId: game.selfId,
+      showScores: state.scores,
+      damage: game.damageFlash / 0.3,
+    });
+    debug?.update(ticker.lastTime, {
+      fps,
+      ping: game.ping,
+      serverTick: snap?.tick ?? null,
+      renderDelayMs: renderDelayMs(
+        snap?.tick ?? null,
+        game.interpolate ? game.interpolator.renderTick : (snap?.tick ?? null),
+        RULES.tickRate,
+      ),
+      pendingInputs: p.pendingCount,
+      corrections: p.corrections,
+      lastCorrection: p.lastCorrection / FIXED_SCALE,
+      rewindMs: p.rewindTicks === null ? null : (p.rewindTicks * 1000) / RULES.tickRate,
+      maxRewindMs: RULES.maxRewind * 1000,
+      traffic: socket.stats,
+    });
+  };
+
+  const applyDebug = (s: DebugSettings): void => {
+    socket.conditions = { latency: s.latency, jitter: s.jitter, loss: s.loss / 100 };
+    game.predictor.enabled = s.predict;
+    game.interpolate = s.interpolate;
+    ghosts = s.ghosts;
+    game.lagCompensation = s.lagCompensation;
+  };
+
+  const startDebug = (): void => {
+    const panel = new DebugPanel(o.host, {
+      latency: o.conditions.latency,
+      jitter: o.conditions.jitter,
+      loss: o.conditions.loss * 100,
+      predict: o.predict,
+      interpolate: true,
+      ghosts: false,
+      lagCompensation: true,
+    });
+    panel.onChange = applyDebug;
+    debug = panel;
+    const poll = (): void => {
+      void fetchServerMetrics(o.server, metricsAbort.signal).then((m) => {
+        if (debug === panel) panel.setServer(performance.now(), m);
+      });
+    };
+    poll();
+    metricsTimer = setInterval(poll, METRICS_INTERVAL_MS);
+  };
+
+  // Avec la page de debug, les réglages changent en direct : elle les affiche.
+  const notice = o.debug ? null : describeConditions(o.conditions, o.predict);
+  socket.onOpen = () => {
+    socket.send(encodeJoin(o.name));
+  };
+  socket.onMessage = (msg) => {
+    game.handle(msg);
+    if (msg.type === 'welcome' && !hud) {
+      controls = new Controls(o.scene.canvas, RULES.weapons.length);
+      const h = new GameHud(o.host, RULES.weapons, o.roomLink, notice);
+      hud = h;
+      void movementKeyLabels().then((label) => {
+        h.setMovementKeys(label);
+      });
+      if (o.debug) startDebug();
+      o.scene.app.ticker.add(tick);
+      o.onStart();
+    }
+  };
+  socket.onClose = (code) => {
+    const started = hud !== null;
+    o.scene.app.ticker.remove(tick);
+    controls?.dispose();
+    hud?.destroy();
+    debug?.destroy();
+    clearInterval(metricsTimer);
+    metricsAbort.abort();
+    controls = null;
+    hud = null;
+    debug = null;
+    o.scene.drawPlayers([]);
+    o.scene.drawGhosts([], 0);
+    o.onEnd(code, started);
+  };
+}
+
+function describeConditions(c: LinkConditions, predict: boolean): string | null {
+  const parts: string[] = [];
+  if (c.latency > 0) parts.push(`latence +${c.latency} ms`);
+  if (c.jitter > 0) parts.push(`gigue ${c.jitter} ms`);
+  if (c.loss > 0) parts.push(`perte ${Math.round(c.loss * 100)} %`);
+  if (!predict) parts.push('prédiction désactivée');
+  return parts.length > 0 ? `Simulation : ${parts.join(', ')}` : null;
+}

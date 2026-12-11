@@ -1,0 +1,54 @@
+{
+  "tickRate": 30,
+  "inputRate": 60,
+  "maxRewind": 0.4,
+  "player": {
+    "maxHealth": 100,
+    "speed": 240,
+    "halfSize": 14,
+    "hitRadius": 16,
+    "regenDelay": 4,
+    "regenPerSecond": 10,
+    "respawnDelay": 3,
+    "spawnProtection": 1
+  },
+  "round": {
+    "duration": 180,
+    "intermission": 10
+  },
+  "weapons": [
+    {
+      "name": "Pistolet",
+      "damage": 20,
+      "pellets": 1,
+      "fireRate": 3,
+      "magazine": 12,
+      "reloadTime": 1.2,
+      "range": 700,
+      "spread": 0.02,
+      "automatic": false
+    },
+    {
+      "name": "Fusil d'assaut",
+      "damage": 12,
+      "pellets": 1,
+      "fireRate": 8,
+      "magazine": 30,
+      "reloadTime": 1.8,
+      "range": 750,
+      "spread": 0.05,
+      "automatic": true
+    },
+    {
+      "name": "Fusil à pompe",
+      "damage": 8,
+      "pellets": 6,
+      "fireRate": 1,
+      "magazine": 6,
+      "reloadTime": 2.2,
+      "range": 320,
+      "spread": 0.3,
+      "automatic": false
+    }
+  ]
+}

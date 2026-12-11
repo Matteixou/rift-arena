@@ -1,0 +1,518 @@
+// Package room fait vivre un salon : une goroutine possède le monde et le fait
+// avancer à tick fixe. Les connexions lui parlent par un canal : il n'y a aucun
+// mutex sur l'état du jeu.
+package room
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"riftarena/internal/game"
+	"riftarena/internal/protocol"
+)
+
+// Erreurs rendues par Join.
+var (
+	ErrFull    = errors.New("room: salon plein")
+	ErrBadName = errors.New("room: pseudo refusé")
+	ErrClosed  = errors.New("room: salon fermé")
+)
+
+const (
+	// outQueueSize borne les messages en attente d'envoi vers un joueur. Les
+	// snapshots ne sont mis en file que si elle est à moitié vide ; un message
+	// fiable (Welcome, Score) qui ne rentre plus fait déconnecter le joueur.
+	outQueueSize = 64
+
+	// inputQueueSize borne les inputs en attente d'un joueur : 30 inputs, soit
+	// 500 ms d'avance. Au-delà, les inputs reçus sont ignorés.
+	inputQueueSize = 30
+
+	// maxCredits plafonne le rattrapage : un joueur reçoit InputsPerTick crédits
+	// par tick et dépense un crédit par input appliqué. Après un trou dans son
+	// flux (retransmission TCP, gigue), il rattrape jusqu'à maxCredits inputs
+	// d'un coup, mais sa vitesse moyenne reste celle d'un client honnête. Le
+	// plafond couvre un blocage de 333 ms : en dessous, l'arriéré se résorbe
+	// au tick suivant au lieu d'ajouter un retard permanent.
+	maxCredits = 20
+
+	// floodDuration est la durée de débordement continu qui fait déconnecter.
+	floodDuration = 5 * time.Second
+
+	defaultIdleTimeout = 5 * time.Minute
+	inboxSize          = 256
+)
+
+// Config paramètre un salon.
+type Config struct {
+	Code        string
+	Rules       *game.Rules
+	Map         *game.Map
+	Seed        uint64
+	MaxPlayers  int
+	IdleTimeout time.Duration // fermeture après ce temps sans joueur (5 min par défaut)
+	Logger      *slog.Logger
+}
+
+// Room est un salon. Seule la goroutine de Run touche au monde et aux joueurs ;
+// les autres méthodes passent par la boîte de réception.
+type Room struct {
+	cfg   Config
+	world *game.World
+	inbox chan any
+	done  chan struct{}
+	log   *slog.Logger
+
+	// État possédé par la goroutine du salon.
+	members    map[game.PlayerID]*member
+	order      []game.PlayerID // identifiants triés : ordre d'application des inputs
+	nextID     game.PlayerID
+	emptyTicks int
+	idleTicks  int
+	floodTicks int
+	kicks      []kick
+	scoreDirty bool
+
+	// Mesures, lues par d'autres goroutines.
+	players  atomic.Int32
+	lastTick atomic.Int64 // durée du dernier tick, en nanosecondes
+	maxTick  atomic.Int64
+	bytesOut atomic.Uint64
+}
+
+type member struct {
+	s           *Session
+	queue       []game.Input
+	lastRecv    uint32 // dernier numéro accepté dans la file
+	lastApplied uint32 // dernier numéro appliqué au monde
+	credits     int
+	overflow    bool // un input a été ignoré depuis le dernier tick
+	floodTicks  int  // ticks consécutifs avec débordement
+}
+
+type kick struct {
+	s      *Session
+	code   int
+	reason string
+}
+
+type (
+	joinReq struct {
+		name  string
+		reply chan joinResult
+	}
+	joinResult struct {
+		s   *Session
+		err error
+	}
+	inputMsg struct {
+		s  *Session
+		in game.Input
+	}
+	pingMsg struct {
+		s *Session
+		t uint32
+	}
+	leaveMsg struct{ s *Session }
+)
+
+// New crée un salon, sans le démarrer : voir Run.
+func New(cfg Config) *Room {
+	if cfg.Rules == nil || cfg.Map == nil || cfg.MaxPlayers <= 0 {
+		panic("room: configuration incomplète")
+	}
+	if cfg.IdleTimeout <= 0 {
+		cfg.IdleTimeout = defaultIdleTimeout
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	tickRate := float64(cfg.Rules.TickRate)
+	return &Room{
+		cfg:        cfg,
+		world:      game.NewWorld(game.Config{Seed: cfg.Seed, Map: cfg.Map, Rules: cfg.Rules}),
+		inbox:      make(chan any, inboxSize),
+		done:       make(chan struct{}),
+		log:        cfg.Logger.With("salon", cfg.Code),
+		members:    map[game.PlayerID]*member{},
+		nextID:     1,
+		idleTicks:  max(1, int(math.Ceil(cfg.IdleTimeout.Seconds()*tickRate))),
+		floodTicks: int(floodDuration.Seconds() * tickRate),
+	}
+}
+
+// Code rend le code du salon.
+func (r *Room) Code() string { return r.cfg.Code }
+
+// Done est fermé quand le salon s'arrête.
+func (r *Room) Done() <-chan struct{} { return r.done }
+
+// Run fait tourner le salon jusqu'à l'annulation de ctx ou jusqu'à ce qu'il
+// reste vide pendant IdleTimeout.
+func (r *Room) Run(ctx context.Context) {
+	defer close(r.done)
+	ticker := time.NewTicker(time.Second / time.Duration(r.cfg.Rules.TickRate))
+	defer ticker.Stop()
+	r.log.Info("salon ouvert")
+	for {
+		select {
+		case <-ctx.Done():
+			r.shutdown()
+			r.log.Info("salon fermé : arrêt du serveur")
+			return
+		case m := <-r.inbox:
+			r.handle(m)
+		case <-ticker.C:
+			if !r.tick() {
+				r.log.Info("salon fermé : vide trop longtemps")
+				return
+			}
+		}
+	}
+}
+
+// Join fait entrer un joueur. Le pseudo doit respecter protocol.ValidName et
+// ne contenir aucun mot interdit ; un suffixe numérique départage les doublons.
+func (r *Room) Join(ctx context.Context, name string) (*Session, error) {
+	req := joinReq{name: name, reply: make(chan joinResult, 1)}
+	select {
+	case r.inbox <- req:
+	case <-r.done:
+		return nil, ErrClosed
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	select {
+	case res := <-req.reply:
+		return res.s, res.err
+	case <-r.done:
+		select {
+		case res := <-req.reply:
+			return res.s, res.err
+		default:
+			return nil, ErrClosed
+		}
+	}
+}
+
+// Stats décrit l'activité du salon.
+type Stats struct {
+	Players  int
+	LastTick time.Duration
+	MaxTick  time.Duration
+	BytesOut uint64
+}
+
+// Stats rend les mesures du salon ; elle peut être appelée de n'importe où.
+func (r *Room) Stats() Stats {
+	return Stats{
+		Players:  int(r.players.Load()),
+		LastTick: time.Duration(r.lastTick.Load()),
+		MaxTick:  time.Duration(r.maxTick.Load()),
+		BytesOut: r.bytesOut.Load(),
+	}
+}
+
+func (r *Room) handle(m any) {
+	switch m := m.(type) {
+	case joinReq:
+		s, err := r.join(m.name)
+		m.reply <- joinResult{s, err}
+	case inputMsg:
+		r.input(m.s, m.in)
+	case pingMsg:
+		if mb := r.member(m.s); mb != nil {
+			r.sendDroppable(mb, protocol.AppendPong(nil, protocol.Pong{ClientTime: m.t, Tick: r.world.Tick()}))
+		}
+	case leaveMsg:
+		r.kicks = append(r.kicks, kick{m.s, protocol.CloseNormal, ""})
+	}
+	r.flush()
+}
+
+func (r *Room) member(s *Session) *member {
+	if mb := r.members[s.ID]; mb != nil && mb.s == s {
+		return mb
+	}
+	return nil
+}
+
+func (r *Room) join(name string) (*Session, error) {
+	if !protocol.ValidName(name) || !nameAllowed(name) {
+		return nil, ErrBadName
+	}
+	if len(r.members) >= r.cfg.MaxPlayers {
+		return nil, ErrFull
+	}
+	id := r.allocID()
+	name = r.uniqueName(name)
+	if err := r.world.AddPlayer(id, name); err != nil {
+		return nil, err // impossible : allocID rend un identifiant libre
+	}
+	s := &Session{ID: id, Name: name, room: r, out: make(chan []byte, outQueueSize), done: make(chan struct{})}
+	mb := &member{s: s, queue: make([]game.Input, 0, inputQueueSize)}
+	r.members[id] = mb
+	i, _ := slices.BinarySearch(r.order, id)
+	r.order = slices.Insert(r.order, i, id)
+	r.players.Store(int32(len(r.members)))
+	r.sendReliable(mb, protocol.AppendWelcome(nil, protocol.Welcome{
+		PlayerID: id,
+		Seed:     uint32(r.world.RoundSeed()),
+		Tick:     r.world.Tick(),
+	}))
+	r.scoreDirty = true
+	r.log.Info("joueur entré", "id", id, "joueurs", len(r.members))
+	return s, nil
+}
+
+func (r *Room) allocID() game.PlayerID {
+	for {
+		id := r.nextID
+		r.nextID++
+		if id != 0 && r.members[id] == nil {
+			return id
+		}
+	}
+}
+
+func (r *Room) uniqueName(base string) string {
+	taken := func(name string) bool {
+		for _, mb := range r.members {
+			if strings.EqualFold(mb.s.Name, name) {
+				return true
+			}
+		}
+		return false
+	}
+	if !taken(base) {
+		return base
+	}
+	for n := 2; ; n++ {
+		suffix := strconv.Itoa(n)
+		name := base[:min(len(base), protocol.MaxNameLen-len(suffix))] + suffix
+		if !taken(name) {
+			return name
+		}
+	}
+}
+
+func (r *Room) input(s *Session, in game.Input) {
+	mb := r.member(s)
+	if mb == nil || in.Seq <= mb.lastRecv {
+		return // numéro déjà vu : rejeté
+	}
+	if len(mb.queue) >= inputQueueSize {
+		mb.overflow = true
+		return
+	}
+	mb.lastRecv = in.Seq
+	mb.queue = append(mb.queue, in)
+}
+
+// tick avance le salon d'un pas. Il rend false quand le salon doit fermer.
+func (r *Room) tick() bool {
+	start := time.Now()
+	rules := r.cfg.Rules
+	// 1. Les inputs en attente, joueur par joueur dans l'ordre des identifiants
+	// (une map Go se parcourt dans un ordre aléatoire), puis par numéro.
+	for _, id := range r.order {
+		mb := r.members[id]
+		mb.credits = min(mb.credits+rules.InputsPerTick(), maxCredits)
+		n := min(len(mb.queue), mb.credits)
+		for _, in := range mb.queue[:n] {
+			r.world.ApplyInput(id, in)
+			mb.lastApplied = in.Seq
+		}
+		mb.credits -= n
+		mb.queue = append(mb.queue[:0], mb.queue[n:]...)
+		if mb.overflow {
+			mb.floodTicks++
+		} else {
+			mb.floodTicks = 0
+		}
+		mb.overflow = false
+		if mb.floodTicks >= r.floodTicks {
+			r.kicks = append(r.kicks, kick{mb.s, protocol.CloseFlood, "inputs en rafale"})
+		}
+	}
+	// 2. La simulation pure.
+	r.world.Step(1 / float64(rules.TickRate))
+	events := r.world.DrainEvents()
+	// 3. Un snapshot par joueur, avec son dernier input appliqué.
+	r.broadcastSnapshot(events)
+	for _, e := range events {
+		if e.Kind == game.EventKill || e.Kind == game.EventRoundStart {
+			r.scoreDirty = true
+		}
+	}
+	r.flush()
+
+	d := int64(time.Since(start))
+	r.lastTick.Store(d)
+	if d > r.maxTick.Load() {
+		r.maxTick.Store(d)
+	}
+	if len(r.members) > 0 {
+		r.emptyTicks = 0
+		return true
+	}
+	r.emptyTicks++
+	return r.emptyTicks < r.idleTicks
+}
+
+func (r *Room) broadcastSnapshot(events []game.Event) {
+	if len(r.members) == 0 {
+		return
+	}
+	snap := protocol.BuildSnapshot(r.world, events)
+	for _, id := range r.order {
+		mb := r.members[id]
+		snap.LastSeq = mb.lastApplied
+		snap.Ammo = 0
+		if p, ok := r.world.Player(id); ok {
+			snap.Ammo = uint8(min(p.Ammo[p.Weapon], math.MaxUint8))
+		}
+		r.sendDroppable(mb, protocol.AppendSnapshot(make([]byte, 0, protocol.SnapshotSize(&snap)), &snap))
+	}
+}
+
+func (r *Room) broadcastScore() {
+	if len(r.members) == 0 {
+		return
+	}
+	board := r.world.Scoreboard()
+	score := protocol.Score{Entries: make([]protocol.ScoreEntry, len(board))}
+	for i, e := range board {
+		score.Entries[i] = protocol.ScoreEntry{
+			ID:     e.ID,
+			Kills:  uint16(min(e.Kills, math.MaxUint16)),
+			Deaths: uint16(min(e.Deaths, math.MaxUint16)),
+			Name:   e.Name,
+		}
+	}
+	b := protocol.AppendScore(nil, score)
+	for _, id := range r.order {
+		r.sendReliable(r.members[id], b)
+	}
+}
+
+// sendDroppable met en file un message qu'on peut perdre sans dommage
+// (snapshot, pong) : le suivant le remplace.
+func (r *Room) sendDroppable(mb *member, b []byte) {
+	if len(mb.s.out) < cap(mb.s.out)/2 {
+		mb.s.out <- b
+		r.bytesOut.Add(uint64(len(b)))
+	}
+}
+
+// sendReliable met en file un message qui doit arriver. Un joueur dont la
+// file est pleine ne lit plus : il est déconnecté.
+func (r *Room) sendReliable(mb *member, b []byte) {
+	select {
+	case mb.s.out <- b:
+		r.bytesOut.Add(uint64(len(b)))
+	default:
+		r.kicks = append(r.kicks, kick{mb.s, protocol.CloseTooSlow, "connexion trop lente"})
+	}
+}
+
+// flush applique les départs en attente et diffuse le tableau des scores s'il
+// a changé. Une diffusion peut elle-même déconnecter un joueur trop lent.
+func (r *Room) flush() {
+	for len(r.kicks) > 0 || r.scoreDirty {
+		kicks := r.kicks
+		r.kicks = nil
+		for _, k := range kicks {
+			r.remove(k)
+		}
+		if r.scoreDirty {
+			r.scoreDirty = false
+			r.broadcastScore()
+		}
+	}
+}
+
+func (r *Room) remove(k kick) {
+	mb := r.member(k.s)
+	if mb == nil {
+		return
+	}
+	r.world.RemovePlayer(mb.s.ID)
+	delete(r.members, mb.s.ID)
+	if i, ok := slices.BinarySearch(r.order, mb.s.ID); ok {
+		r.order = slices.Delete(r.order, i, i+1)
+	}
+	r.players.Store(int32(len(r.members)))
+	mb.s.close(k.code, k.reason)
+	r.scoreDirty = true
+	r.log.Info("joueur sorti", "id", mb.s.ID, "code", k.code, "joueurs", len(r.members))
+}
+
+func (r *Room) shutdown() {
+	for _, mb := range r.members {
+		mb.s.close(protocol.CloseGoingAway, "serveur arrêté")
+	}
+}
+
+// Session est la place d'un joueur dans un salon, vue par sa connexion.
+type Session struct {
+	ID   game.PlayerID
+	Name string // pseudo retenu, suffixe compris
+
+	room   *Room
+	out    chan []byte
+	done   chan struct{}
+	once   sync.Once
+	code   int
+	reason string
+}
+
+// Out rend les messages binaires à envoyer au joueur, dans l'ordre.
+func (s *Session) Out() <-chan []byte { return s.out }
+
+// Done est fermé quand le salon a retiré le joueur.
+func (s *Session) Done() <-chan struct{} { return s.done }
+
+// CloseStatus rend le code et la raison de fermeture à transmettre au client.
+// Elle attend que Done soit fermé.
+func (s *Session) CloseStatus() (int, string) {
+	<-s.done
+	return s.code, s.reason
+}
+
+// Input transmet un input au salon.
+func (s *Session) Input(in game.Input) { s.send(inputMsg{s, in}) }
+
+// Ping demande un Pong au salon.
+func (s *Session) Ping(clientTime uint32) { s.send(pingMsg{s, clientTime}) }
+
+// Leave retire le joueur du salon.
+func (s *Session) Leave() { s.send(leaveMsg{s}) }
+
+func (s *Session) send(m any) {
+	select {
+	case <-s.done:
+		return
+	default:
+	}
+	select {
+	case s.room.inbox <- m:
+	case <-s.room.done:
+	case <-s.done:
+	}
+}
+
+func (s *Session) close(code int, reason string) {
+	s.once.Do(func() {
+		s.code, s.reason = code, reason
+		close(s.done)
+	})
+}

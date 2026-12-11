@@ -1,0 +1,19 @@
+node_modules
+dist
+coverage
+*.log
+.DS_Store
+.env
+.env.local
+
+# Go
+server/bin
+*.out
+coverage.html
+
+# Playwright
+playwright-report
+test-results
+
+# Réglages locaux de Claude Code
+.claude/

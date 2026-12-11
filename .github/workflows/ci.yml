@@ -1,0 +1,163 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Lancement à la main (Actions → CI → Run workflow), par exemple pour
+  # republier le client après avoir changé une variable du dépôt.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Serveur Go
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - name: Formatage
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - name: Tests (détecteur de courses) et couverture
+        run: go test -race -coverprofile=coverage.out ./...
+      - name: Couverture ≥ 80 % sur internal/game
+        run: |
+          go test -coverprofile=game.out ./internal/game
+          pct=$(go tool cover -func=game.out | awk '/^total:/ { sub("%", "", $3); print $3 }')
+          echo "Couverture de internal/game : $pct %"
+          awk -v p="$pct" 'BEGIN { exit !(p >= 80) }'
+
+  client:
+    name: Client TypeScript
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: client/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      # Comprend le test croisé : le mouvement TypeScript rejoue
+      # shared/testdata/movement.golden.json, produit par le test Go.
+      - run: pnpm test
+      - run: pnpm build
+
+  e2e:
+    name: Bout en bout (vrai serveur)
+    runs-on: ubuntu-latest
+    needs: [server, client]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: client/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: client
+      - name: Démarrer le serveur
+        working-directory: server
+        run: |
+          go build -o "$RUNNER_TEMP/rift" ./cmd/server
+          SHARED_DIR=../shared "$RUNNER_TEMP/rift" > "$RUNNER_TEMP/server.log" 2>&1 &
+          curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://localhost:8080/healthz
+      # Deux clients (le vrai code du client, sans rendu) jouent l'un contre
+      # l'autre, dont un à 150 ms de latence et 2 % de perte. Le rembobinage
+      # demandé par chacun est écrit dans le journal.
+      - name: Partie de bout en bout
+        working-directory: client
+        run: RIFT_E2E_SERVER=http://localhost:8080 pnpm exec vitest run src/e2e --silent=false
+      - name: Journal du serveur
+        if: always()
+        run: cat "$RUNNER_TEMP/server.log"
+
+  docker:
+    name: Image Docker du serveur
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -f docker/Dockerfile -t rift-arena-server .
+
+  secrets:
+    name: Secrets (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Publication du client sur itch.io : seulement sur main, une fois tout le
+  # reste passé, et inactive tant que les variables du dépôt ne sont pas
+  # réglées (docs/deploiement.md). Render attend la fin de toute la CI avant de
+  # redéployer le serveur : un échec ici bloque aussi ce redéploiement.
+  itch:
+    name: Publication sur itch.io
+    runs-on: ubuntu-latest
+    needs: [server, client, e2e, docker, secrets]
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      vars.ITCH_USER != '' && vars.ITCH_GAME != '' &&
+      startsWith(vars.VITE_SERVER_URL, 'https://')
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: client/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Construire le client avec l'adresse du serveur
+        env:
+          VITE_SERVER_URL: ${{ vars.VITE_SERVER_URL }}
+        run: pnpm build
+      # Adresse fixe donnée par la documentation d'itch.io pour les scripts.
+      - name: Installer butler
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d butler
+          chmod +x butler/butler
+          butler/butler version
+      - name: Envoyer sur itch.io
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          ITCH_TARGET: ${{ vars.ITCH_USER }}/${{ vars.ITCH_GAME }}:html5
+        run: |
+          test -n "$BUTLER_API_KEY" || { echo "Secret BUTLER_API_KEY manquant (docs/deploiement.md)"; exit 1; }
+          "$RUNNER_TEMP/butler/butler" push dist "$ITCH_TARGET" --userversion "$GITHUB_SHA" --if-changed

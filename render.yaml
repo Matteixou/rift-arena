@@ -1,0 +1,35 @@
+# Blueprint Render : le serveur de jeu, sur l'offre gratuite.
+# Guide pas à pas : docs/deploiement.md. Référence : https://render.com/docs/blueprint-spec
+#
+# Coût : « plan: free » est obligatoire. Sans lui, Render choisirait une
+# offre payante. Ne déclarer aucune autre ressource (base, cache) ici.
+services:
+  - type: web
+    name: rift-arena
+    runtime: docker
+    plan: free
+    # Le plus proche de la France ; impossible à changer après la création.
+    region: frankfurt
+    dockerfilePath: ./docker/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    # Redéploie seulement quand toute la CI GitHub est passée.
+    autoDeployTrigger: checksPass
+    envVars:
+      # Render attend le serveur sur ce port (10000 par défaut chez lui).
+      - key: PORT
+        value: '10000'
+      # Le jeu tourne dans une iframe servie par un sous-domaine de itch.zone.
+      # Si la console du navigateur montre une erreur CORS ou un refus du
+      # WebSocket, recopier ici l'origine exacte qu'elle indique.
+      - key: ALLOWED_ORIGINS
+        value: https://*.itch.zone
+      # Render est derrière un proxy : sans ces deux réglages, tous les joueurs
+      # sembleraient venir de la même adresse, et le 4e serait refusé.
+      - key: TRUST_PROXY
+        value: '1'
+      # En-tête posé par le proxy de Render (Cloudflare) avec l'adresse du
+      # client. Non documenté par Render : à vérifier avec le test du guide
+      # (3 onglets sur le PC, puis un téléphone en données mobiles).
+      - key: CLIENT_IP_HEADER
+        value: True-Client-IP

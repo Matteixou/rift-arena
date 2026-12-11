@@ -1,0 +1,29 @@
+# Mots interdits dans les pseudos, un par ligne, en minuscules et sans accent.
+# Par défaut, le mot est refusé n'importe où dans le pseudo.
+# Précédé de « = », il n'est refusé que s'il forme tout le pseudo (chiffres, _ et -
+# ignorés) : « =pute » refuse « Pute_93 » mais pas « computer ».
+# Liste de départ, à compléter.
+batard
+bitch
+connard
+connasse
+couille
+cunt
+encule
+faggot
+fuck
+hitler
+nazi
+negre
+nigga
+nigger
+petasse
+pouffiasse
+putain
+salaud
+salope
+shit
+whore
+=bite
+=pd
+=pute

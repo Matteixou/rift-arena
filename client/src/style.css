@@ -1,0 +1,844 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #0e1116;
+  color: #e5e9f0;
+}
+
+#app canvas {
+  display: block;
+  cursor: crosshair;
+}
+
+.hud {
+  --hud-font:
+    bahnschrift, 'DIN Alternate', 'Roboto Condensed', 'Arial Narrow', system-ui, sans-serif;
+  --hud-panel: rgb(12 15 20 / 72%);
+  --hud-line: rgb(255 255 255 / 10%);
+  --hud-accent: #e69f00;
+  --hud-danger: #ff5a36;
+
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  font-size: 14px;
+  text-shadow: 0 1px 2px #000;
+}
+
+.hud p,
+.hud ol {
+  margin: 0;
+  position: absolute;
+}
+
+.hud-banner {
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: 4px;
+  background: var(--hud-panel);
+}
+
+.hud-stats {
+  top: 12px;
+  left: 12px;
+  font-size: 12px;
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Armes : emplacements numérotés, l'arme en main ressort. */
+.hud-weapons {
+  bottom: 40px;
+  left: 12px;
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+  font-family: var(--hud-font);
+}
+
+.hud-weapon {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  padding: 3px 10px 3px 4px;
+  border-radius: 3px;
+  background: rgb(12 15 20 / 45%);
+  opacity: 0.55;
+  transition:
+    opacity 0.15s,
+    transform 0.15s ease-out,
+    background-color 0.15s;
+}
+
+.hud-weapon.active {
+  opacity: 1;
+  font-weight: 600;
+  background: var(--hud-panel);
+  box-shadow: inset 3px 0 0 var(--hud-accent);
+  transform: translateX(4px);
+}
+
+.hud-weapon-key {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid rgb(255 255 255 / 35%);
+  border-radius: 3px;
+  font-size: 12px;
+  text-shadow: none;
+}
+
+.hud-weapon.active .hud-weapon-key {
+  border-color: var(--hud-accent);
+  color: var(--hud-accent);
+}
+
+.hud-help {
+  bottom: 12px;
+  left: 12px;
+  font-size: 12px;
+  opacity: 0.6;
+}
+
+/* --- Partie en ligne -------------------------------------------------- */
+
+.hud-timer {
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 16px;
+  border: 1px solid var(--hud-line);
+  border-radius: 4px;
+  background: var(--hud-panel);
+  font-family: var(--hud-font);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-timer.urgent {
+  color: var(--hud-danger);
+  border-color: rgb(255 90 54 / 45%);
+}
+
+.hud-timer.tick {
+  animation: hud-tick 0.45s ease-out;
+}
+
+@keyframes hud-tick {
+  from {
+    transform: translateX(-50%) scale(1.18);
+  }
+}
+
+.hud-invite {
+  position: absolute;
+  top: 32px;
+  left: 12px;
+  pointer-events: auto;
+}
+
+.hud-button {
+  font: inherit;
+  font-size: 13px;
+  color: inherit;
+  padding: 4px 10px;
+  border: 1px solid #4c566a;
+  border-radius: 4px;
+  background: rgb(20 23 28 / 80%);
+  cursor: pointer;
+}
+
+.hud-button:focus-visible,
+.lobby-play:focus-visible,
+.lobby-secondary:focus-visible,
+.lobby-input:focus-visible {
+  outline: 2px solid #56b4e9;
+  outline-offset: 2px;
+}
+
+.hud .hud-notice {
+  position: static;
+  margin-top: 6px;
+  color: #f0e442;
+}
+
+/* Fil des éliminations : chaque ligne glisse depuis la droite puis s'efface. */
+.hud-feed {
+  top: 12px;
+  right: 12px;
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+  font-family: var(--hud-font);
+}
+
+.hud-feed-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px;
+  border-radius: 3px;
+  background: var(--hud-panel);
+  animation:
+    hud-feed-in 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.2),
+    hud-feed-out 0.5s ease-in var(--feed-out, 5.5s) forwards;
+}
+
+.hud-feed-item.self {
+  background: rgb(40 30 12 / 85%);
+  box-shadow: inset 0 0 0 1px rgb(230 159 0 / 55%);
+}
+
+@keyframes hud-feed-in {
+  from {
+    opacity: 0;
+    transform: translateX(40px);
+  }
+}
+
+@keyframes hud-feed-out {
+  to {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+
+/* Petit viseur entre le tireur et sa victime. */
+.hud-feed-icon {
+  position: relative;
+  width: 10px;
+  height: 10px;
+  border: 2px solid rgb(255 255 255 / 75%);
+  border-radius: 50%;
+}
+
+.hud-feed-icon::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 75%);
+}
+
+.hud-name {
+  font-weight: 600;
+}
+
+/* Écran de mort : voile sombre, titre et barre de réapparition. */
+.hud-center {
+  position: absolute;
+  top: 34%;
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  transform: translateX(-50%);
+  visibility: hidden;
+  font-family: var(--hud-font);
+  text-align: center;
+}
+
+.hud.dead .hud-center {
+  visibility: visible;
+  animation: hud-death-in 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+.hud .hud-center-title,
+.hud .hud-center-detail {
+  position: static;
+}
+
+.hud-center-title {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.hud-center-detail {
+  opacity: 0.85;
+}
+
+.hud-respawn {
+  width: 180px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 15%);
+  overflow: hidden;
+}
+
+.hud-respawn-fill {
+  height: 100%;
+  background: #fff;
+  transform-origin: left;
+  transform: scaleX(0);
+}
+
+@keyframes hud-death-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(1.25);
+  }
+}
+
+.hud::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, rgb(10 4 6 / 15%) 30%, rgb(30 6 8 / 75%) 100%);
+  transition: opacity 0.4s;
+}
+
+.hud.dead::before {
+  opacity: 1;
+}
+
+/* Bandeau d'élimination, sous le viseur. */
+.hud-toast {
+  top: 62%;
+  left: 50%;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 16px;
+  border-radius: 3px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgb(12 15 20 / 80%) 20%,
+    rgb(12 15 20 / 80%) 80%,
+    transparent
+  );
+  font-family: var(--hud-font);
+  opacity: 0;
+  transform: translateX(-50%);
+}
+
+.hud-toast.show {
+  animation: hud-toast 1.8s ease-out forwards;
+}
+
+.hud-toast-label {
+  color: var(--hud-danger);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.hud-toast-name {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+@keyframes hud-toast {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) scale(1.4);
+  }
+
+  12% {
+    opacity: 1;
+    transform: translateX(-50%) scale(1);
+  }
+
+  75% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-10px);
+  }
+}
+
+/* Vie : gros chiffre, barre avec la part perdue qui fond, secousse au coup. */
+.hud-health {
+  position: absolute;
+  bottom: 40px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transform: translateX(-50%);
+  font-family: var(--hud-font);
+}
+
+.hud-health.hit {
+  animation: hud-hit 0.3s ease-out;
+}
+
+@keyframes hud-hit {
+  0%,
+  100% {
+    transform: translateX(-50%);
+  }
+
+  20% {
+    transform: translateX(calc(-50% - 6px));
+  }
+
+  45% {
+    transform: translateX(calc(-50% + 5px));
+  }
+
+  70% {
+    transform: translateX(calc(-50% - 2px));
+  }
+}
+
+.hud-health-text {
+  min-width: 2.2em;
+  font-size: 26px;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-health-bar {
+  position: relative;
+  width: 220px;
+  height: 12px;
+  border: 1px solid var(--hud-line);
+  border-radius: 2px;
+  background: rgb(0 0 0 / 60%);
+  overflow: hidden;
+  transform: skewX(-12deg);
+}
+
+.hud-health-fill,
+.hud-health-trail {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+}
+
+.hud-health-trail {
+  background: rgb(255 255 255 / 85%);
+}
+
+.hud-health-fill {
+  background: linear-gradient(180deg, #7fc8f0, #56b4e9 55%, #3e8fc0);
+  transition: transform 0.08s linear;
+}
+
+.hud-health-fill[data-level='mid'] {
+  background: linear-gradient(180deg, #f7ee7a, #f0e442 55%, #c9be2a);
+}
+
+.hud-health-fill[data-level='low'] {
+  background: linear-gradient(180deg, #f08a45, #d55e00 55%, #a84800);
+}
+
+.hud-health.low .hud-health-bar {
+  animation: hud-low 0.9s ease-in-out infinite;
+}
+
+@keyframes hud-low {
+  50% {
+    box-shadow: 0 0 14px 2px rgb(213 94 0 / 75%);
+  }
+}
+
+/* Munitions : compteur qui sursaute à chaque tir, barre de rechargement. */
+.hud-ammo-panel {
+  position: absolute;
+  right: 16px;
+  bottom: 36px;
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  font-family: var(--hud-font);
+}
+
+.hud-ammo-panel.swap {
+  animation: hud-swap 0.25s ease-out;
+}
+
+@keyframes hud-swap {
+  from {
+    opacity: 0.2;
+    transform: translateY(8px);
+  }
+}
+
+.hud-ammo-name {
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+
+.hud-ammo-count {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-ammo-value {
+  display: inline-block;
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1;
+  transform-origin: right bottom;
+}
+
+.hud-ammo-value.bump {
+  animation: hud-bump 0.14s ease-out;
+}
+
+@keyframes hud-bump {
+  from {
+    transform: scale(1.22);
+    color: #fff3c4;
+  }
+}
+
+.hud-ammo-max {
+  font-size: 16px;
+  opacity: 0.6;
+}
+
+.hud-ammo-panel.low .hud-ammo-value {
+  color: var(--hud-accent);
+}
+
+.hud-ammo-panel.empty .hud-ammo-value {
+  color: var(--hud-danger);
+}
+
+.hud-reload {
+  width: 120px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 12%);
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.hud-ammo-panel.reloading .hud-reload {
+  visibility: visible;
+}
+
+.hud-reload-fill {
+  height: 100%;
+  background: var(--hud-accent);
+  transform-origin: left;
+  transform: scaleX(0);
+}
+
+/* Tableau des scores : il s'ouvre, puis ses lignes arrivent l'une après l'autre. */
+.hud-scores {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 360px;
+  padding: 18px 22px;
+  border: 1px solid var(--hud-line);
+  border-radius: 6px;
+  background: rgb(12 15 20 / 92%);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 55%);
+  font-family: var(--hud-font);
+  animation: hud-scores-in 0.22s ease-out;
+}
+
+@keyframes hud-scores-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -46%) scale(0.97);
+  }
+}
+
+.hud-scores-title {
+  margin: 0 0 12px;
+  font-size: 20px;
+  letter-spacing: 0.06em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.hud-scores-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-scores-table th {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--hud-line);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-align: left;
+  text-transform: uppercase;
+  opacity: 0.6;
+}
+
+.hud-scores-table td {
+  padding: 5px 8px;
+  text-align: left;
+}
+
+.hud-scores-table tbody tr {
+  animation: hud-row-in 0.25s ease-out both;
+  animation-delay: calc(var(--row, 0) * 40ms);
+}
+
+@keyframes hud-row-in {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+}
+
+.hud-scores-table tr.self {
+  background: rgb(230 159 0 / 14%);
+  box-shadow: inset 3px 0 0 var(--hud-accent);
+}
+
+.hud-rank {
+  opacity: 0.6;
+}
+
+.hud-damage {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  box-shadow: inset 0 0 140px 30px rgb(213 60 20 / 75%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud *,
+  .hud::before {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  /* Le bandeau d'élimination n'apparaît que par son animation : il garde
+     un simple fondu, sans mouvement. */
+  .hud-toast.show {
+    animation: hud-toast-fade 1.8s linear forwards !important;
+  }
+}
+
+@keyframes hud-toast-fade {
+  0%,
+  75% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+/* --- Accueil ---------------------------------------------------------- */
+
+.lobby {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 1;
+  transform: translate(-50%, -50%);
+  width: min(420px, calc(100vw - 32px));
+  padding: 24px 28px;
+  border-radius: 10px;
+  background: rgb(20 23 28 / 92%);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 50%);
+}
+
+.lobby[hidden],
+.lobby [hidden] {
+  display: none;
+}
+
+.lobby-title {
+  margin: 0;
+  font-size: 32px;
+  letter-spacing: 0.02em;
+}
+
+.lobby-tagline {
+  margin: 4px 0 16px;
+  opacity: 0.8;
+}
+
+.lobby-status {
+  margin: 0 0 12px;
+}
+
+.lobby-progress {
+  height: 4px;
+  margin-bottom: 16px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #262b33 0%, #56b4e9 50%, #262b33 100%) 0 0 / 200% 100%;
+  animation: lobby-wait 1.2s linear infinite;
+}
+
+@keyframes lobby-wait {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lobby-progress {
+    animation: none;
+  }
+}
+
+.lobby-form {
+  display: grid;
+  gap: 6px;
+}
+
+.lobby-label {
+  font-weight: 600;
+}
+
+.lobby-input {
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid #4c566a;
+  border-radius: 4px;
+  color: inherit;
+  background: #1e2229;
+}
+
+.lobby-hint {
+  margin: 0;
+  font-size: 13px;
+  opacity: 0.75;
+}
+
+.lobby-play,
+.lobby-secondary {
+  font: inherit;
+  margin-top: 10px;
+  padding: 10px;
+  border: 0;
+  border-radius: 4px;
+  font-weight: 600;
+  color: #14171c;
+  background: #e69f00;
+  cursor: pointer;
+}
+
+.lobby-play:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.lobby-secondary {
+  width: 100%;
+  color: inherit;
+  background: #3b4252;
+}
+
+.lobby-error {
+  margin: 12px 0 0;
+  color: #ffb27a;
+}
+
+.lobby-error:empty {
+  display: none;
+}
+
+/* --- Page de debug réseau (?debug=1) ------------------------------------ */
+
+.debug-panel {
+  position: fixed;
+  top: 76px;
+  left: 12px;
+  width: 300px;
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid #4c566a;
+  border-radius: 6px;
+  background: rgb(20 23 28 / 88%);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.debug-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.debug-title {
+  margin: 0;
+  font-size: 14px;
+}
+
+.debug-values {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
+  margin: 10px 0;
+}
+
+.debug-values dt {
+  opacity: 0.75;
+}
+
+.debug-values dd {
+  margin: 0;
+}
+
+.debug-controls {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #4c566a;
+}
+
+.debug-field {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+}
+
+.debug-range {
+  grid-column: 1 / -1;
+  width: 100%;
+  accent-color: #e69f00;
+}
+
+.debug-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.debug-check input {
+  accent-color: #e69f00;
+}
+
+.debug-range:focus-visible,
+.debug-check input:focus-visible {
+  outline: 2px solid #56b4e9;
+  outline-offset: 2px;
+}

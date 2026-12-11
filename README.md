@@ -1,0 +1,252 @@
+# Rift Arena
+
+Tir multijoueur en vue de dessus, jouable dans le navigateur : serveur de jeu
+autoritaire en **Go**, client **TypeScript + PixiJS**. Projet portfolio centré sur
+le temps réel et le netcode (prédiction, interpolation, compensation de lag).
+
+## État
+
+**Étape 3 : page de debug et compensation de lag.** Le serveur Go fait tourner
+les salons à 30 ticks/s ; le client se connecte en WebSocket, prédit ses propres
+déplacements, interpole les autres joueurs, et le serveur juge chaque tir sur
+ce que le tireur voyait. On peut créer un salon, partager son lien, jouer une
+manche de 3 min avec score et réapparition, et tout observer avec `?debug=1`.
+Les choix du netcode sont expliqués dans [`docs/netcode.md`](docs/netcode.md). Le cahier des charges est dans
+[`docs/cahier-des-charges.md`](docs/cahier-des-charges.md).
+
+- [x] Simulation pure en Go (`server/internal/game`) : déplacement, collisions,
+      3 armes, cadence, rechargement, dégâts, régénération, réapparition, manches.
+- [x] Déterminisme : même graine + mêmes inputs = même état, bit pour bit.
+- [x] Protocole binaire ([`shared/protocol.md`](shared/protocol.md)), codecs Go et
+      TypeScript vérifiés sur les mêmes fichiers de référence.
+- [x] Salon : une goroutine par salon, tick fixe, 10 joueurs max, fermeture après
+      5 min vide, pseudos uniques et filtrés.
+- [x] Serveur HTTP : `/healthz`, `POST /api/rooms`, `/ws`, `/debug/metrics`
+      (temps de tick, octets envoyés, mémoire). Origine vérifiée, 3 connexions et
+      5 créations de salon par minute et par IP.
+- [x] Client : salon par lien, pseudo, prédiction et réconciliation,
+      interpolation à 100 ms, HUD (vie, arme, chargeur, chrono, fil des
+      éliminations, tableau des scores sur Tab), écran de réveil du serveur.
+- [x] Latence simulée dans l'URL : `?lag=150&jitter=20&loss=2`, et `?predict=0`
+      pour couper la prédiction.
+- [x] Page de debug réseau (`?debug=1`) : images/s, ping, tick, retard
+      d'affichage, inputs en attente, corrections, paquets et octets par seconde,
+      rembobinage des tirs, temps de tick et trafic du serveur ; curseurs de
+      latence, gigue et perte ; prédiction, interpolation et compensation de lag
+      activables ; positions du serveur dessinées sous les joueurs.
+- [x] Compensation de lag : chaque input dit quel instant le joueur voyait, le
+      serveur rembobine les cibles à cet instant (1 s d'historique, plafond de
+      400 ms), au dixième près de ce que le client affichait.
+- [x] Bots Go (`cmd/bot`) : adversaires pour tester seul, et test de charge.
+- [x] Image Docker du serveur : 17 Mo.
+- [x] Déploiement préparé, pas encore en ligne : [`render.yaml`](render.yaml)
+      pour le serveur, publication sur itch.io dans la CI, guide pas à pas dans
+      [`docs/deploiement.md`](docs/deploiement.md).
+- [ ] Étapes suivantes : mise en ligne, reconnexion, classement en base,
+      Playwright.
+
+### Mesures
+
+| Mesure                                                       | Résultat                                                                                                                                                  |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Couverture `internal/game`                                   | 100 % (objectif ≥ 80 %)                                                                                                                                   |
+| Manche complète à 10 joueurs (9 bots + un navigateur, 215 s) | 30 snapshots/s tenus, fin de manche, classement et nouvelle manche, 0 déconnexion                                                                         |
+| Temps de tick à 10 joueurs                                   | 0,02 à 0,07 ms d'ordinaire, 3,4 ms au pire (budget : 5 ms)                                                                                                |
+| Trafic sortant à 10 joueurs                                  | 3,7 Ko/s par joueur de charge utile WebSocket ; environ 5,3 Ko/s avec les en-têtes TCP/IP, estimés à 55 o par snapshot (budget : 6 Ko/s en-têtes compris) |
+| Mémoire du serveur à 10 joueurs                              | 10 Mo                                                                                                                                                     |
+| Client à 150 ms de latence et 2 % de perte                   | 0 correction de prédiction (test de bout en bout)                                                                                                         |
+| Rembobinage demandé par le client (médiane)                  | 133 ms sans latence ajoutée, 290 ms à +150 ms : plus que les 200 ms du cahier des charges, d'où le plafond relevé à 400 ms                                |
+| Cible qui se déplace, tireur à +150 ms                       | 71 % des balles touchent avec la compensation (plafond 400 ms), 41 % avec le plafond de 200 ms du cahier des charges, 19 % sans                           |
+
+Ces mesures viennent d'un PC de développement, avec le serveur dans Docker :
+l'instance gratuite de Render (0,1 vCPU) reste à mesurer. Deux points à
+surveiller là-bas :
+
+- le conteneur prenait 15 % d'un cœur avec 10 bots, alors qu'un tick ne coûte
+  que 0,07 ms : l'essentiel part sans doute dans les 600 lectures d'inputs et
+  les 300 envois de snapshots par seconde (non profilé). Regrouper deux inputs
+  par message diviserait les lectures par deux ;
+- le pire tick (3,4 ms) est un pic isolé, pas la norme. Sur une machine 10 fois
+  plus lente, ce même pic dépasserait le budget de 5 ms.
+
+## Prérequis
+
+- Go 1.27 ou plus : `winget install GoLang.Go` (ou Docker, voir plus bas)
+- Node.js 22.12+ (ou 24) et pnpm 12
+
+## Jouer en local
+
+```sh
+# Terminal 1 : le serveur, sur http://localhost:8080
+cd server && go run ./cmd/server
+
+# Terminal 2 : le client, sur http://localhost:5173 (Vite relaie /api et /ws vers :8080)
+cd client && pnpm install && pnpm dev
+```
+
+Ouvrir http://localhost:5173, choisir un pseudo : un salon est créé et son lien
+s'affiche dans la barre d'adresse (`?salon=ab3k7z`). Un second onglet sur le
+même lien rejoint la partie.
+
+Sans Go installé, le serveur tourne dans Docker :
+
+```sh
+docker build -f docker/Dockerfile -t rift-arena-server .
+docker run --rm -p 8080:8080 rift-arena-server
+```
+
+Pour jouer contre des bots (il faut relever la limite de connexions par IP du
+serveur, de 3 par défaut, pour en lancer plus de deux ; sous PowerShell :
+`$env:MAX_CONNS_PER_IP=30; go run ./cmd/server`) :
+
+```sh
+cd server
+go run ./cmd/bot -room ab3k7z            # un bot dans ton salon
+MAX_CONNS_PER_IP=30 go run ./cmd/server  # puis, pour un test de charge :
+go run ./cmd/bot -n 10 -duration 10m
+```
+
+Sans Go installé, les bots tournent aussi dans Docker (depuis la racine du dépôt) :
+
+```sh
+docker run --rm -v "${PWD}:/repo" -w /repo/server golang:1 \
+  go run ./cmd/bot -server http://host.docker.internal:8080 -shared ../shared -room ab3k7z
+```
+
+| Paramètre d'URL | Effet                                                                                                     |
+| --------------- | --------------------------------------------------------------------------------------------------------- |
+| `?salon=code`   | rejoindre ce salon                                                                                        |
+| `?lag=150`      | latence aller-retour simulée, en ms (0 à 1 000)                                                           |
+| `?jitter=20`    | gigue simulée, en ms                                                                                      |
+| `?loss=2`       | perte de paquets simulée, en % (retransmission façon TCP)                                                 |
+| `?predict=0`    | couper la prédiction (pour la démo)                                                                       |
+| `?debug=1`      | page de debug réseau, réglages en direct                                                                  |
+| `?slowmo=0.2`   | effets visuels au ralenti (entre 0 et 1), pour les régler image par image ; le réseau garde le temps réel |
+| `?local=1`      | aperçu local sans serveur (étape 1)                                                                       |
+
+## Commandes
+
+```sh
+# Serveur
+cd server
+go test -race -cover ./...                         # tous les tests, dont 10 bots sur une manche
+go test -run XXX -bench Tick ./internal/game       # coût d'un tick à 10 joueurs
+go test ./internal/game -run Golden -update        # régénérer les références du déplacement et du rembobinage
+go test ./internal/protocol -run Golden -update    # régénérer la référence du protocole
+
+# Client
+cd client
+pnpm test                                          # Vitest, dont les tests croisés Go = TS
+pnpm lint && pnpm typecheck && pnpm build
+
+# Test de bout en bout : deux clients contre un vrai serveur lancé sur :8080
+# (--silent=false affiche le rembobinage mesuré). Il ouvre 2 connexions sur les
+# 3 permises par IP : fermer les onglets du jeu et les bots avant.
+RIFT_E2E_SERVER=http://localhost:8080 pnpm exec vitest run src/e2e --silent=false
+# Plus la mesure des balles qui touchent une cible mobile (1 min de plus)
+RIFT_E2E_SERVER=http://localhost:8080 RIFT_E2E_MEASURE=1 pnpm exec vitest run src/e2e --silent=false
+
+# Carte : repartir d'une base générée (ensuite, éditer shared/maps/arena.json dans Tiled)
+node scripts/gen-map.mjs
+```
+
+### Variables d'environnement du serveur
+
+Documentées dans [`.env.example`](.env.example) : `PORT`, `SHARED_DIR`,
+`ALLOWED_ORIGINS`, `TRUST_PROXY`, `CLIENT_IP_HEADER`, `MAX_CONNS_PER_IP`,
+`MAX_ROOMS`. Les valeurs de production sont dans [`render.yaml`](render.yaml).
+
+## Structure
+
+```
+server/                 Go
+  cmd/server/           point d'entrée du serveur
+  cmd/bot/              bots de test et de charge
+  internal/game/        simulation pure : monde, déplacement, armes, rembobinage (aucune I/O)
+  internal/protocol/    codec binaire (aucune I/O)
+  internal/room/        salon : boucle à tick fixe, joueurs connectés, gestion des salons
+  internal/server/      HTTP et WebSocket, limites par IP
+  internal/assets/      lecture des fichiers partagés
+client/                 TypeScript + Vite + PixiJS
+  src/game/             port TS du déplacement, carte, règles (sans hasard ni horloge)
+  src/net/              codec, socket et latence simulée, prédiction, interpolation, API
+  src/online/           partie en ligne : état du client, session, mesures de debug
+  src/input/            clavier et souris
+  src/local/            boucle à pas fixe de l'aperçu local
+  src/render/           PixiJS : carte, joueurs, caméra
+  src/ui/               salon, HUD, page de debug
+  src/e2e/              test de bout en bout contre un vrai serveur
+shared/                 partagé client/serveur
+  config.json           règles : joueur, manche, armes, plafond de rembobinage
+  maps/arena.json       carte (format JSON de Tiled)
+  protocol.md           spécification du protocole binaire
+  testdata/             fichiers de référence des tests croisés
+docker/Dockerfile       image du serveur
+scripts/gen-map.mjs     générateur de la carte de départ
+docs/netcode.md         choix du netcode, mesures et pistes de V2
+```
+
+Le cahier des charges prévoyait `internal/net` pour le WebSocket et le codec.
+Un paquet Go nommé `net` masquerait celui de la bibliothèque standard : le code
+est réparti entre `internal/server` (WebSocket) et `internal/protocol` (codec).
+
+## Netcode en bref
+
+Le serveur est seul juge : le client n'envoie que ses touches, sa visée et son
+arme, 60 fois par seconde, numérotées. Le serveur les applique à 30 ticks/s et
+renvoie à chaque tick un snapshot qui dit quel input il a traité en dernier. Le
+client déplace son joueur tout de suite avec la même fonction que le serveur
+(prédiction) ; à chaque snapshot, il repart de la position du serveur et rejoue
+les inputs pas encore confirmés (réconciliation). Comme le déplacement est
+entier et identique au bit près des deux côtés, la prédiction ne se trompe que
+si le serveur a déplacé le joueur lui-même (mort, réapparition, nouvelle manche)
+ou ignoré des inputs (file pleine). Les joueurs ne se bloquent pas entre eux :
+seuls les murs et les caisses arrêtent un déplacement. Les
+autres joueurs sont affichés 100 ms dans le passé, entre les deux snapshots qui
+encadrent cet instant (interpolation). Les tirs du joueur sont dessinés tout de
+suite, mais les dégâts restent décidés par le serveur. Chaque input dit quel
+instant le joueur voyait à l'écran : le serveur, qui garde une seconde de
+positions, juge le tir contre les cibles reconstituées à cet instant
+(compensation de lag), dans la limite de 400 ms. Le détail, les mesures et ce
+que je changerais en V2 sont dans [`docs/netcode.md`](docs/netcode.md).
+
+## Choix techniques
+
+- **Positions entières en dixièmes d'unité.** C'est la précision du snapshot :
+  le serveur stocke exactement ce qu'il envoie, et le déplacement, entier, donne
+  le même résultat en Go et en TypeScript, au bit près.
+- **Un input = un pas fixe de 1/60 s.** Le client produit 60 inputs/s quel que
+  soit son nombre d'images par seconde ; le serveur en consomme 2 par tick à
+  30 Hz, avec un budget à crédits qui absorbe les à-coups du réseau sans
+  permettre d'aller plus vite. Détails dans [`shared/protocol.md`](shared/protocol.md).
+- **Une goroutine par salon, sans mutex sur le monde.** Les connexions envoient
+  leurs messages au salon par un canal ; le salon envoie à chaque joueur par une
+  file bornée, et un client trop lent perd des snapshots plutôt que de ralentir
+  les autres.
+- **Latence simulée côté client, façon TCP.** Un WebSocket ne perd jamais de
+  message : une « perte » retarde le message et ceux qui le suivent, comme une
+  retransmission.
+- **Hasard à graine dans l'état.** Le générateur (SplitMix64) est copié avec le
+  monde ; chaque manche tire sa graine de la précédente, ce qui suffit à la
+  rejouer avec ses inputs.
+- **Plafond de rembobinage relevé à 400 ms** (200 ms dans le cahier des
+  charges). À 150 ms de ping, le client demande environ 290 ms : avec 200 ms,
+  41 % des balles touchaient une cible mobile, 71 % avec 400 ms. Mesures dans
+  [`docs/netcode.md`](docs/netcode.md).
+- **Tir instantané (hitscan).** Les balles ne sont pas des entités ; le client
+  dessine les traînées à partir des événements de tir. Les caisses arrêtent les
+  joueurs mais pas les balles.
+- **Couleurs des joueurs** tirées de la palette Okabe-Ito, lisible par les
+  personnes daltoniennes.
+
+## Valeurs fixées faute de précision dans le cahier des charges
+
+À équilibrer en jeu, dans `shared/config.json` :
+
+| Valeur                          | Choix                                             |
+| ------------------------------- | ------------------------------------------------- |
+| Vitesse de déplacement          | 240 unités/s                                      |
+| Portées « moyenne », « courte » | 700 et 750 unités (pistolet, fusil), 320 (pompe)  |
+| Temps de rechargement           | 1,2 s, 1,8 s, 2,2 s                               |
+| Dispersion (demi-angle)         | 0,02, 0,05, 0,3 radian                            |
+| Taille du joueur                | boîte de 28 unités, zone touchable de 16 de rayon |
