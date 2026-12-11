@@ -39,8 +39,10 @@ Ce qui est prêt dans le dépôt :
   stockage, 100 heures de calcul et 5 Go de transfert par mois. Un dépassement
   suspend la base jusqu'au mois suivant, sans effacer les données ; le jeu
   continue sans classement. Une manche de 10 joueurs pèse environ 1 Ko, et la
-  base s'endort après 5 min sans requête. Si Neon demande une carte à
-  l'inscription, s'arrêter là : le jeu n'a pas besoin du classement.
+  base s'endort après 5 min sans requête. Ne pas y ajouter de carte : si Neon
+  en demande une à l'inscription, s'arrêter là, le jeu n'a pas besoin du
+  classement. Ne pas utiliser la base Postgres gratuite de Render à la place :
+  elle expire au bout de 30 jours.
 - **Vercel :** l'offre Hobby est gratuite. Ne pas y ajouter de carte non plus.
   Elle inclut 100 Go de transfert par mois, soit des centaines de milliers de
   chargements du jeu (environ 120 Ko compressés). D'après sa documentation, un
@@ -210,9 +212,10 @@ Dans **Edit game**, une fois le premier envoi arrivé :
    les migrations, ce que le pooler de Neon ne permet pas. La chaîne se colle
    telle que Neon la donne, avec `sslmode=require&channel_binding=require`.
 4. Dans Render, service `rift-arena` → **Environment** : coller la chaîne dans
-   `DATABASE_URL` (Render l'a peut-être déjà demandée à la création du
-   Blueprint), puis enregistrer. Render redéploie. Cette valeur ne va jamais
-   dans le dépôt.
+   `DATABASE_URL`, puis enregistrer. Render redéploie. Render ne demande cette
+   variable qu'à la création du Blueprint : s'il a été créé avant, ou si elle
+   a été laissée vide, l'ajouter à la main (**Add Environment Variable**, clé
+   `DATABASE_URL`). Cette valeur ne va jamais dans le dépôt.
 5. Vérifier :
    - les journaux Render montrent « base du classement prête » avec
      `0001_init.sql` au premier démarrage, puis « serveur prêt » ;
@@ -229,6 +232,9 @@ Pour un essai rapide, modifier la variable dans Render (**Environment**). Pour
 la garder, la modifier dans [`render.yaml`](../render.yaml) et pousser : Render
 réapplique sans doute ce fichier à chaque push, ce qui écraserait une valeur
 changée seulement dans le tableau de bord.
+
+Exception : `DATABASE_URL`, secrète, n'a pas de valeur dans `render.yaml`
+(`sync: false`). Elle se règle et se change uniquement dans **Environment**.
 
 ## Ensuite, à chaque mise à jour
 

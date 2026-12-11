@@ -845,6 +845,13 @@ body {
 
 /* --- Classement global, sur l'accueil ----------------------------------- */
 
+/* Le classement allonge l'accueil : sur un petit écran (iframe d'itch.io), il
+   défile au lieu d'être coupé en haut et en bas. */
+.lobby {
+  max-height: calc(100dvh - 24px - 48px); /* 48px : le padding vertical de .lobby */
+  overflow-y: auto;
+}
+
 .leaderboard {
   margin-top: 20px;
   padding-top: 14px;
@@ -939,7 +946,7 @@ body {
 }
 
 .leaderboard-rank {
-  width: 2.5em;
+  width: 32px; /* en px : l'en-tête, plus petit, doit garder la même colonne */
   opacity: 0.75;
 }
 
@@ -950,7 +957,7 @@ body {
 }
 
 .leaderboard-kills {
-  width: 4em;
+  width: 56px;
   text-align: right;
 }
 
