@@ -21,12 +21,13 @@ services:
         value: '10000'
       # Pages autorisées à utiliser le serveur, séparées par des virgules :
       # - itch.io sert le jeu dans une iframe, sur un sous-domaine de itch.zone ;
-      # - Vercel le sert sur l'adresse de production du projet. Si Vercel en
-      #   donne une autre que rift-arena.vercel.app, la mettre à la place.
+      # - Vercel le sert sur l'adresse de production du projet,
+      #   rift-arena-gamma.vercel.app (rift-arena.vercel.app est pris par un
+      #   autre site : ne pas l'autoriser).
       # Si la console du navigateur montre une erreur CORS ou un refus du
       # WebSocket, recopier ici l'origine exacte qu'elle indique.
       - key: ALLOWED_ORIGINS
-        value: https://*.itch.zone,https://rift-arena.vercel.app
+        value: https://*.itch.zone,https://rift-arena-gamma.vercel.app
       # Render est derrière un proxy : sans ces deux réglages, tous les joueurs
       # sembleraient venir de la même adresse, et le 4e serait refusé.
       - key: TRUST_PROXY
