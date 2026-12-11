@@ -28,14 +28,29 @@ Ce qui est prêt dans le dépôt :
   au [plan B](#plan-b--le-serveur-sur-ton-pc).
 - **itch.io et GitHub :** gratuits pour un jeu gratuit et un dépôt public.
 
-## 0. Avant de publier le dépôt
+## 0. Avant le premier push
 
-Le dépôt sera public :
+Le dépôt sera public, avec tout son historique. Avant le premier `git push` :
 
-- relire `docs/` et retirer ce que tu ne veux pas publier, **avant** le premier
-  `git push` : après, il resterait dans l'historique.
-- Chaque commit contient l'adresse email de ta configuration git. Pour la
-  masquer, GitHub fournit une adresse `noreply` (Settings → Emails).
+- relire `docs/` et retirer ce que tu ne veux pas rendre public ;
+- choisir l'adresse email qui apparaîtra dans les commits. GitHub fournit une
+  adresse `noreply` (Settings → Emails).
+
+Modifier un fichier après coup ne l'efface pas des commits déjà faits. Tant que
+rien n'est poussé, on peut réunir les commits locaux en un seul, avec l'état
+actuel des fichiers et la nouvelle adresse :
+
+```powershell
+git config user.email "<adresse noreply GitHub>"
+```
+
+```powershell
+git reset --soft (git rev-list --max-parents=0 HEAD)
+```
+
+```powershell
+git commit --amend --reset-author --no-edit
+```
 
 ## 1. GitHub
 
@@ -76,7 +91,9 @@ Le dépôt sera public :
 3. Créer une clé API sur la page
    [API keys](https://itch.io/user/settings/api-keys). Elle ne doit aller que
    dans le secret GitHub de l'étape 4. Si elle apparaît un jour dans un journal
-   public, la révoquer.
+   public, la révoquer. Si la CI la refuse : installer
+   [butler](https://itch.io/docs/butler/installing.html), lancer `butler login`,
+   puis reprendre sur la même page la clé dont la source est `wharf`.
 
 ## 4. Relier GitHub à Render et à itch.io
 
@@ -112,20 +129,27 @@ Dans **Edit game**, une fois le premier envoi arrivé :
    itch.io autour.
 2. **Origine.** Si le jeu reste bloqué sur la connexion, ouvrir la console
    (F12) : une erreur CORS ou WebSocket indique l'origine réelle de l'iframe.
-   La recopier dans `ALLOWED_ORIGINS`, dans Render (**Environment**) ou dans
-   `render.yaml`.
+   La recopier dans `ALLOWED_ORIGINS` (voir « Changer un réglage du serveur »).
 3. **Adresse des joueurs (important).** Ouvrir 3 onglets du jeu sur le PC, dans
    le même salon, puis le rejoindre depuis un téléphone en données mobiles
    (Wi-Fi coupé). Le téléphone doit entrer, et un 4e onglet sur le PC doit être
    refusé (« trop de connexions »). Si le téléphone est refusé, le serveur voit
    tous les joueurs comme une seule adresse :
-   - dans Render (**Environment**), essayer `CLIENT_IP_HEADER=CF-Connecting-IP` ;
-   - en dernier recours, monter `MAX_CONNS_PER_IP` (par exemple à 20).
+   - essayer `CLIENT_IP_HEADER=CF-Connecting-IP` ;
+   - en dernier recours, ajouter `MAX_CONNS_PER_IP` avec une valeur plus haute
+     (par exemple 20).
 4. **Charge.** L'instance gratuite n'a que 0,1 CPU. Pendant une partie à 4 ou
    plus, la page de debug du client doit montrer environ 30 paquets reçus par
    seconde. S'ils chutent, limiter le nombre de joueurs. Pour ouvrir la page de
    debug, ouvrir le cadre du jeu dans un nouvel onglet et ajouter `debug=1` à
    son adresse.
+
+## Changer un réglage du serveur
+
+Pour un essai rapide, modifier la variable dans Render (**Environment**). Pour
+la garder, la modifier dans [`render.yaml`](../render.yaml) et pousser : Render
+réapplique sans doute ce fichier à chaque push, ce qui écraserait une valeur
+changée seulement dans le tableau de bord.
 
 ## Ensuite, à chaque mise à jour
 
@@ -178,6 +202,8 @@ change à chaque lancement du tunnel.
   d'où le test 2.
 - La tenue à 10 joueurs sur 0,1 CPU.
 - Si Render demande une carte à l'inscription.
+- La clé API créée depuis la page web d'itch.io : la documentation de butler
+  parle de celle que crée `butler login`.
 
 ## Sources
 
