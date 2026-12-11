@@ -1,7 +1,9 @@
 # Mettre Rift Arena en ligne, à 0 €
 
-Le client va sur itch.io, le serveur sur l'offre gratuite de Render, le code et
-la CI sur GitHub. La base Neon n'est pas encore utile : le classement global
+Le client va sur Vercel, sur itch.io, ou les deux ; le serveur va sur l'offre
+gratuite de Render ; le code et la CI sur GitHub. Vercel ne peut pas héberger le
+serveur : il coupe les connexions au bout de 5 minutes et ne garde pas un salon
+en mémoire pour tous ses joueurs. La base Neon n'est pas encore utile : le classement global
 n'est pas construit. Compter environ une heure la première fois.
 
 Ce qui est prêt dans le dépôt :
@@ -13,6 +15,8 @@ Ce qui est prêt dans le dépôt :
   client avec l'adresse du serveur et l'envoie sur itch.io avec butler, l'outil
   officiel d'itch.io. Cette étape reste inactive tant que l'étape 4 n'est pas
   faite.
+- [`client/vercel.json`](../client/vercel.json) décrit le client pour Vercel :
+  version de pnpm, construction et cache longue durée des fichiers.
 
 ## La règle des 0 €
 
@@ -27,6 +31,10 @@ Ce qui est prêt dans le dépôt :
 - **Si Render demande une carte** pour créer le service, s'arrêter là et passer
   au [plan B](#plan-b--le-serveur-sur-ton-pc).
 - **itch.io et GitHub :** gratuits pour un jeu gratuit et un dépôt public.
+- **Vercel :** l'offre Hobby est gratuite. Ne pas y ajouter de carte non plus.
+  Elle inclut 100 Go de transfert par mois, soit des centaines de milliers de
+  chargements du jeu (environ 120 Ko compressés). D'après sa documentation, un
+  dépassement oblige à attendre 30 jours ; elle ne parle pas de facturation.
 
 ## 0. Avant le premier push
 
@@ -79,6 +87,43 @@ git commit --amend --reset-author --no-edit
 4. Attendre la construction (quelques minutes), puis noter l'adresse du service,
    du type `https://rift-arena-xxxx.onrender.com`.
 5. Ouvrir cette adresse suivie de `/healthz` : la page doit répondre.
+
+## Le client sur Vercel
+
+À faire après l'étape 2, quand l'adresse Render est connue. Les étapes 3 à 5
+(itch.io) deviennent alors facultatives.
+
+1. S'inscrire sur [vercel.com](https://vercel.com) avec le compte GitHub, sur
+   l'offre **Hobby**. Ne pas ajouter de moyen de paiement.
+2. **Add New → Project**, importer le dépôt `rift-arena`.
+3. **Root Directory** : `client`. Laisser activé « Include files outside the
+   root directory in the Build Step » : le jeu lit la carte et les armes dans
+   `shared/`. Les commandes de construction viennent de `client/vercel.json`.
+4. **Environment Variables** : `VITE_SERVER_URL` = l'adresse Render, en
+   `https://`, sans `/` à la fin, pour Production et Preview.
+5. **Deploy**, puis relever l'adresse de production dans **Settings →
+   Domains**, en principe `https://rift-arena.vercel.app`. Si elle est
+   différente, la mettre à la place de `https://rift-arena.vercel.app` dans
+   `ALLOWED_ORIGINS` ([`render.yaml`](../render.yaml)) et pousser.
+6. Ouvrir cette adresse : le jeu doit se charger et créer un salon. Les tests de
+   l'étape 6 s'y font de la même façon, avec un lien de salon direct et
+   `?debug=1` ajouté à l'adresse.
+
+À savoir :
+
+- Chaque push sur `main` redéploie le client. Vercel n'attend pas la CI,
+  contrairement à Render : pendant quelques minutes, le client peut être plus
+  récent que le serveur.
+- Vercel ajoute son propre statut à chaque commit sur GitHub. S'il échoue,
+  Render pourrait refuser de redéployer le serveur, puisqu'il attend que tous
+  les contrôles passent. Dans ce cas, réparer la construction Vercel, ou mettre
+  `autoDeployTrigger: commit` dans `render.yaml`.
+- Si l'installation échoue chez Vercel à cause de la version de pnpm, ajouter
+  la variable `ENABLE_EXPERIMENTAL_COREPACK` = `1` au projet.
+- Les versions de prévisualisation (branches, pull requests) ont d'autres
+  adresses : le serveur de production les refuse, c'est voulu.
+- `VITE_SERVER_URL` est lue à la construction. Après l'avoir changée, relancer
+  un déploiement (**Deployments → Redeploy**).
 
 ## 3. itch.io : la page du jeu
 
@@ -195,7 +240,9 @@ change à chaque lancement du tunnel.
 
 ## Pas encore vérifié
 
-- La première exécution de la CI sur GitHub.
+- Une CI entièrement verte sur GitHub. La première exécution a échoué sur la
+  recherche de secrets, qui ne sait pas analyser un tout premier push, et sur un
+  seuil trop strict du test de bout en bout, corrigé depuis.
 - L'en-tête qui porte l'adresse des joueurs chez Render : Render ne le documente
   pas, d'où le test 3.
 - L'origine exacte de l'iframe d'itch.io : sa documentation ne la donne pas,
@@ -204,8 +251,16 @@ change à chaque lancement du tunnel.
 - Si Render demande une carte à l'inscription.
 - La clé API créée depuis la page web d'itch.io : la documentation de butler
   parle de celle que crée `butler login`.
+- La construction du client sur les serveurs de Vercel : la même commande
+  marche sur une copie propre du dépôt, mais pas encore chez Vercel.
+- L'adresse de production exacte que Vercel donnera au projet.
 
 ## Sources
+
+- [Vercel : configurer une construction](https://vercel.com/docs/builds/configure-a-build)
+- [Vercel : gestionnaires de paquets](https://vercel.com/docs/package-managers)
+- [Vercel : offre Hobby](https://vercel.com/docs/plans/hobby)
+- [Vercel : WebSockets et leurs limites](https://vercel.com/docs/functions/websockets)
 
 - [Render : offre gratuite](https://render.com/docs/free)
 - [Render : format de render.yaml](https://render.com/docs/blueprint-spec)

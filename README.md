@@ -40,7 +40,8 @@ Les choix du netcode sont expliqués dans [`docs/netcode.md`](docs/netcode.md). 
 - [x] Bots Go (`cmd/bot`) : adversaires pour tester seul, et test de charge.
 - [x] Image Docker du serveur : 17 Mo.
 - [x] Déploiement préparé, pas encore en ligne : [`render.yaml`](render.yaml)
-      pour le serveur, publication sur itch.io dans la CI, guide pas à pas dans
+      pour le serveur, [`client/vercel.json`](client/vercel.json) pour le
+      client, publication sur itch.io dans la CI, guide pas à pas dans
       [`docs/deploiement.md`](docs/deploiement.md).
 - [ ] Étapes suivantes : mise en ligne, reconnexion, classement en base,
       Playwright.

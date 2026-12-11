@@ -19,11 +19,14 @@ services:
       # Render attend le serveur sur ce port (10000 par défaut chez lui).
       - key: PORT
         value: '10000'
-      # Le jeu tourne dans une iframe servie par un sous-domaine de itch.zone.
+      # Pages autorisées à utiliser le serveur, séparées par des virgules :
+      # - itch.io sert le jeu dans une iframe, sur un sous-domaine de itch.zone ;
+      # - Vercel le sert sur l'adresse de production du projet. Si Vercel en
+      #   donne une autre que rift-arena.vercel.app, la mettre à la place.
       # Si la console du navigateur montre une erreur CORS ou un refus du
       # WebSocket, recopier ici l'origine exacte qu'elle indique.
       - key: ALLOWED_ORIGINS
-        value: https://*.itch.zone
+        value: https://*.itch.zone,https://rift-arena.vercel.app
       # Render est derrière un proxy : sans ces deux réglages, tous les joueurs
       # sembleraient venir de la même adresse, et le 4e serait refusé.
       - key: TRUST_PROXY

@@ -215,7 +215,10 @@ describe.skipIf(!server)('partie en ligne contre un vrai serveur', () => {
       `Rembobinage demandé (médiane) : ${Math.round(fast)} ms sans latence ajoutée, ` +
         `${Math.round(slow)} ms à +150 ms (plafond serveur ${RULES.maxRewind * 1000} ms)`,
     );
-    expect(fast).toBeGreaterThanOrEqual(100);
+    // Le serveur compte en ticks : selon le moment où l'input arrive dans le
+    // tick, la mesure peut tomber jusqu'à un tick sous les 100 ms (92 ms vus
+    // sur la CI GitHub).
+    expect(fast).toBeGreaterThanOrEqual(100 - 1000 / RULES.tickRate);
     expect(fast).toBeLessThan(200);
     expect(slow - fast).toBeGreaterThan(100);
     await closeAll([alice, bruno]);
