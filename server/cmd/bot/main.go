@@ -4,7 +4,8 @@
 //	go run ./cmd/bot -room abc234        # un bot dans un salon existant
 //	go run ./cmd/bot -n 9 -duration 10m  # crée un salon, y lance 9 bots
 //
-// Les bots envoient 60 inputs par seconde, comme un vrai client, et ne
+// Les bots produisent 60 inputs par seconde et les envoient par deux, comme
+// un vrai client (-batch 1 : un par message, pour comparer la charge). Ils ne
 // trichent pas : ils ne voient que les snapshots.
 package main
 
@@ -25,6 +26,7 @@ import (
 	"github.com/coder/websocket"
 
 	"riftarena/internal/assets"
+	"riftarena/internal/game"
 	"riftarena/internal/protocol"
 	"riftarena/internal/room"
 )
@@ -36,14 +38,15 @@ func main() {
 	weapon := flag.Int("weapon", 1, "arme des bots (0 pistolet, 1 fusil d'assaut, 2 fusil à pompe)")
 	duration := flag.Duration("duration", 0, "durée de la partie (0 : jusqu'à Ctrl+C)")
 	shared := flag.String("shared", "../shared", "dossier des fichiers partagés")
+	batch := flag.Int("batch", protocol.MaxInputs, "inputs par message (1 ou 2)")
 	flag.Parse()
 
 	rules, arena, err := assets.Load(*shared)
 	if err != nil {
 		log.Fatal(err)
 	}
-	if *weapon < 0 || *weapon >= len(rules.Weapons) || *n < 1 {
-		log.Fatal("-weapon ou -n hors limites")
+	if *weapon < 0 || *weapon >= len(rules.Weapons) || *n < 1 || *batch < 1 || *batch > protocol.MaxInputs {
+		log.Fatal("-weapon, -n ou -batch hors limites")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -71,7 +74,7 @@ func main() {
 		wg.Go(func() {
 			name := fmt.Sprintf("Bot%d", i+1)
 			b := newBrain(arena, rules, uint8(*weapon))
-			st, err := play(ctx, url, name, b)
+			st, err := play(ctx, url, name, b, *batch)
 			mu.Lock()
 			defer mu.Unlock()
 			log.Printf("%s : %d éliminations, %d morts, %d inputs, %d snapshots", name, st.kills, st.deaths, st.inputs, st.snapshots)
@@ -110,7 +113,7 @@ func createRoom(ctx context.Context, base string) (string, error) {
 }
 
 // play connecte un bot et le fait jouer jusqu'à l'annulation de ctx.
-func play(ctx context.Context, url, name string, b *brain) (st stats, err error) {
+func play(ctx context.Context, url, name string, b *brain, batch int) (st stats, err error) {
 	c, _, err := websocket.Dial(ctx, url, nil)
 	if err != nil {
 		return st, err
@@ -158,6 +161,7 @@ func play(ctx context.Context, url, name string, b *brain) (st stats, err error)
 	ticker := time.NewTicker(time.Second / 60)
 	defer ticker.Stop()
 	var seq uint32
+	pending := make([]game.Input, 0, protocol.MaxInputs)
 	for {
 		select {
 		case <-ctx.Done():
@@ -180,9 +184,13 @@ func play(ctx context.Context, url, name string, b *brain) (st stats, err error)
 			in.Seq = seq
 			b.sent(in)
 			st.inputs++
-			if err := c.Write(ctx, websocket.MessageBinary, protocol.AppendInput(nil, in)); err != nil {
+			if pending = append(pending, in); len(pending) < batch {
+				continue
+			}
+			if err := c.Write(ctx, websocket.MessageBinary, protocol.AppendInputs(nil, pending...)); err != nil {
 				return st, err
 			}
+			pending = pending[:0]
 		}
 	}
 }

@@ -7,9 +7,11 @@ import { type LocalInput, TRACER_LIFETIME, type Tracer } from '../local/localGam
 import { Interpolator, type RemotePlayer, toRemote } from '../net/interpolation';
 import { Predictor } from '../net/prediction';
 import {
-  encodeInput,
+  encodeInputs,
   encodePing,
   EventKind,
+  type InputMessage,
+  MAX_INPUTS_PER_MESSAGE,
   Flag,
   type GameEvent,
   Phase,
@@ -89,8 +91,17 @@ export class OnlineGame {
    * joueur voyait : le serveur juge ses tirs au présent.
    */
   lagCompensation = true;
+  /**
+   * Inputs par message : 2 par défaut, soit 30 messages par seconde au lieu de
+   * 60, deux fois moins à lire pour le serveur. 1 envoie chaque input seul.
+   * Un input mis de côté part avec le suivant, produit au plus un pas d'input
+   * (16,7 ms de jeu) plus tard : il ne peut pas rester en attente.
+   */
+  inputsPerMessage: 1 | 2 = MAX_INPUTS_PER_MESSAGE;
 
   private accumulator = 0;
+  /** Inputs prêts, pas encore envoyés. */
+  private readonly outbox: InputMessage[] = [];
   private pingClock = PING_INTERVAL_MS;
   private cooldown = 0;
   private trigger = false;
@@ -210,9 +221,15 @@ export class OnlineGame {
     // Les inputs partent avant que le temps d'affichage n'avance dans update :
     // l'instant joint est celui de l'image que le joueur avait sous les yeux.
     const view = this.viewTime();
-    this.send(encodeInput(this.predictor.next(input.buttons, input.angle, input.weapon, view)));
+    this.outbox.push(this.predictor.next(input.buttons, input.angle, input.weapon, view));
+    if (this.outbox.length >= this.inputsPerMessage) this.flushInputs();
     this.inputsSent++;
     this.predictFire(input);
+  }
+
+  private flushInputs(): void {
+    this.send(encodeInputs(this.outbox));
+    this.outbox.length = 0;
   }
 
   /**

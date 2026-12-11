@@ -164,17 +164,32 @@ export function encodeJoin(name: string, token?: Uint8Array): Uint8Array<ArrayBu
   return out;
 }
 
-export function encodeInput(input: InputMessage): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(14);
+/** Inputs qu'un message Input peut porter : le client les envoie par deux. */
+export const MAX_INPUTS_PER_MESSAGE = 2;
+const INPUT_RECORD = 13;
+
+/** Message Input : un ou deux inputs, dans l'ordre de leurs numéros. */
+export function encodeInputs(inputs: readonly InputMessage[]): Uint8Array<ArrayBuffer> {
+  if (inputs.length < 1 || inputs.length > MAX_INPUTS_PER_MESSAGE) {
+    throw new ProtocolError(`${inputs.length} inputs dans un message`);
+  }
+  const out = new Uint8Array(1 + INPUT_RECORD * inputs.length);
   const v = new DataView(out.buffer);
   v.setUint8(0, Msg.Input);
-  v.setUint32(1, input.seq, true);
-  v.setUint8(5, input.buttons);
-  v.setUint16(6, input.angle, true);
-  v.setUint8(8, input.weapon);
-  v.setUint32(9, input.viewTick, true);
-  v.setUint8(13, input.viewFrac);
+  inputs.forEach((input, i) => {
+    const o = 1 + i * INPUT_RECORD;
+    v.setUint32(o, input.seq, true);
+    v.setUint8(o + 4, input.buttons);
+    v.setUint16(o + 5, input.angle, true);
+    v.setUint8(o + 7, input.weapon);
+    v.setUint32(o + 8, input.viewTick, true);
+    v.setUint8(o + 12, input.viewFrac);
+  });
   return out;
+}
+
+export function encodeInput(input: InputMessage): Uint8Array<ArrayBuffer> {
+  return encodeInputs([input]);
 }
 
 export function encodePing(clientTime: number): Uint8Array<ArrayBuffer> {

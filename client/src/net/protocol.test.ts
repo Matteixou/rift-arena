@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   decodeServer,
   encodeInput,
+  encodeInputs,
   encodeJoin,
   encodePing,
   Msg,
@@ -26,6 +27,15 @@ describe('codec, contre le fichier de référence écrit par le Go', () => {
     expect(toHex(encodeJoin(golden.rejoin.name, hex(golden.rejoin.token)))).toBe(golden.rejoin.hex);
     const { hex: inputHex, ...input } = golden.input;
     expect(toHex(encodeInput(input))).toBe(inputHex);
+    const pair = golden.inputs.inputs.map((i) => ({
+      seq: i.seq,
+      buttons: i.buttons,
+      angle: i.angle,
+      weapon: i.weapon,
+      viewTick: i.viewTick,
+      viewFrac: i.viewFrac,
+    }));
+    expect(toHex(encodeInputs(pair))).toBe(golden.inputs.hex);
     expect(toHex(encodePing(golden.ping.clientTime))).toBe(golden.ping.hex);
   });
 
@@ -74,9 +84,12 @@ describe('decodeServer', () => {
 });
 
 describe('messages client', () => {
-  it('un input fait 14 octets, un Join 18 au plus, 34 avec jeton', () => {
+  it('un input fait 14 octets, deux 27, un Join 18 au plus, 34 avec jeton', () => {
     const input = { seq: 1, buttons: 0, angle: 0, weapon: 0, viewTick: 0, viewFrac: 0 };
     expect(encodeInput(input)).toHaveLength(14);
+    expect(encodeInputs([input, { ...input, seq: 2 }])).toHaveLength(27);
+    expect(() => encodeInputs([])).toThrow(ProtocolError);
+    expect(() => encodeInputs([input, input, input])).toThrow(ProtocolError);
     expect(encodeJoin('seize_caracteres')).toHaveLength(18);
     expect(encodeJoin('seize_caracteres', new Uint8Array(16))).toHaveLength(34);
     expect(encodeJoin('abc')[0]).toBe(Msg.Join);

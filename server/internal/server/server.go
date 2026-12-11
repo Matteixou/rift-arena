@@ -20,7 +20,6 @@ import (
 
 	"github.com/coder/websocket"
 
-	"riftarena/internal/game"
 	"riftarena/internal/protocol"
 	"riftarena/internal/room"
 )
@@ -281,7 +280,7 @@ func (h *handler) readLoop(ctx context.Context, c *websocket.Conn, s *room.Sessi
 			return false
 		}
 		switch m := msg.(type) {
-		case game.Input:
+		case protocol.Inputs:
 			s.Input(m)
 		case protocol.Ping:
 			s.Ping(m.ClientTime)

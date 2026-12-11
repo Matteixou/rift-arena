@@ -109,8 +109,15 @@ func lastScore(msgs []any) *protocol.Score {
 	return score
 }
 
+// batch met un ou deux inputs dans un message, comme le décodeur.
+func batch(ins ...game.Input) protocol.Inputs {
+	m := protocol.Inputs{N: len(ins)}
+	copy(m.In[:], ins)
+	return m
+}
+
 func send(r *Room, s *Session, seq uint32, b game.Buttons) {
-	r.handle(inputMsg{s, game.Input{Seq: seq, Buttons: b}})
+	r.handle(inputMsg{s, batch(game.Input{Seq: seq, Buttons: b})})
 }
 
 func TestJoinSendsWelcomeAndScore(t *testing.T) {
@@ -210,8 +217,8 @@ func TestInputsOrderedByPlayerID(t *testing.T) {
 	r := newRoom(t, nil)
 	a := join(t, r, "Alice")
 	b := join(t, r, "Bruno")
-	r.handle(inputMsg{b, game.Input{Seq: 1, Buttons: game.ButtonFire}})
-	r.handle(inputMsg{a, game.Input{Seq: 1, Buttons: game.ButtonFire}})
+	r.handle(inputMsg{b, batch(game.Input{Seq: 1, Buttons: game.ButtonFire})})
+	r.handle(inputMsg{a, batch(game.Input{Seq: 1, Buttons: game.ButtonFire})})
 	r.tick()
 	snap := lastSnapshot(t, a)
 	var shooters []uint16
@@ -335,7 +342,7 @@ func TestLeave(t *testing.T) {
 		t.Fatalf("tableau %+v", s)
 	}
 	r.handle(leaveMsg{b}) // un second départ ne change rien
-	r.handle(inputMsg{b, game.Input{Seq: 1}})
+	r.handle(inputMsg{b, batch(game.Input{Seq: 1})})
 	if len(r.members) != 1 {
 		t.Fatalf("%d joueurs", len(r.members))
 	}
@@ -469,7 +476,7 @@ func TestRunJoinAndShutdown(t *testing.T) {
 		t.Fatalf("%+v %v", welcome, err)
 	}
 	for seq := uint32(1); seq <= 3; seq++ {
-		s.Input(game.Input{Seq: seq, Buttons: game.ButtonDown})
+		s.Input(batch(game.Input{Seq: seq, Buttons: game.ButtonDown}))
 	}
 	s.Ping(1)
 	deadline := time.After(5 * time.Second)

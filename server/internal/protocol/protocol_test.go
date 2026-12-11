@@ -20,13 +20,15 @@ var sharedDir = filepath.Join("..", "..", "..", "shared")
 
 func TestClientMessagesRoundTrip(t *testing.T) {
 	in := game.Input{Seq: 4_000_000_001, Buttons: game.ButtonUp | game.ButtonFire, Angle: 40000, Weapon: 2, ViewTick: 3_000_000_002, ViewFrac: 200}
+	next := game.Input{Seq: in.Seq + 1, Buttons: game.ButtonDown, Angle: 1, Weapon: 0, ViewTick: in.ViewTick, ViewFrac: 210}
 	cases := []struct {
 		data []byte
 		want any
 	}{
 		{AppendJoin(nil, "Rift_Runner-7"), Join{Name: "Rift_Runner-7"}},
 		{AppendRejoin(nil, "Rift_Runner-7", testToken()), Join{Name: "Rift_Runner-7", Token: testToken()}},
-		{AppendInput(nil, in), in},
+		{AppendInput(nil, in), Inputs{N: 1, In: [MaxInputs]game.Input{in}}},
+		{AppendInputs(nil, in, next), Inputs{N: 2, In: [MaxInputs]game.Input{in, next}}},
 		{AppendPing(nil, 123456789), Ping{ClientTime: 123456789}},
 	}
 	for _, c := range cases {
@@ -37,6 +39,9 @@ func TestClientMessagesRoundTrip(t *testing.T) {
 	}
 	if n := len(AppendInput(nil, in)); n != 14 {
 		t.Fatalf("Input de %d octets, 14 attendus", n)
+	}
+	if n := len(AppendInputs(nil, in, next)); n != 27 {
+		t.Fatalf("Input double de %d octets, 27 attendus", n)
 	}
 	if n := len(AppendJoin(nil, "seize_caracteres")); n != 18 {
 		t.Fatalf("Join de %d octets, 18 au plus", n)
@@ -69,8 +74,11 @@ func TestDecodeClientRejectsMalformed(t *testing.T) {
 		"pseudo trop long":   AppendJoin(nil, "dix-sept_lettres_"),
 		"pseudo accentué":    AppendJoin(nil, "Éloïse"),
 		"pseudo avec espace": AppendJoin(nil, "a b c"),
+		"Input vide":         {MsgInput},
 		"Input court":        AppendInput(nil, game.Input{})[:13],
 		"Input long":         append(AppendInput(nil, game.Input{}), 0),
+		"Input double court": AppendInputs(nil, game.Input{}, game.Input{})[:26],
+		"trois inputs":       AppendInputs(nil, game.Input{}, game.Input{}, game.Input{}),
 		"Ping court":         {MsgPing, 1, 2},
 	}
 	for name, data := range cases {
@@ -276,6 +284,7 @@ type golden struct {
 	Join     goldenJoin     `json:"join"`
 	Rejoin   goldenRejoin   `json:"rejoin"`
 	Input    goldenInput    `json:"input"`
+	Inputs   goldenInputs   `json:"inputs"`
 	Ping     goldenPing     `json:"ping"`
 	Welcome  goldenWelcome  `json:"welcome"`
 	Pong     goldenPong     `json:"pong"`
@@ -303,6 +312,13 @@ type goldenInput struct {
 	// Instant vu par le joueur : tick et fraction en 256es.
 	ViewTick uint32 `json:"viewTick"`
 	ViewFrac uint8  `json:"viewFrac"`
+}
+
+// goldenInputs : deux inputs dans un même message. Chacun garde le hex de
+// son envoi seul.
+type goldenInputs struct {
+	Hex    string        `json:"hex"`
+	Inputs []goldenInput `json:"inputs"`
 }
 
 type goldenPing struct {
@@ -340,8 +356,13 @@ type goldenSnap struct {
 	Events   []Event       `json:"events"`
 }
 
+func goldenOne(in game.Input) goldenInput {
+	return goldenInput{Hex: hex.EncodeToString(AppendInput(nil, in)), Seq: in.Seq, Buttons: uint8(in.Buttons), Angle: in.Angle, Weapon: in.Weapon, ViewTick: in.ViewTick, ViewFrac: in.ViewFrac}
+}
+
 func TestGolden(t *testing.T) {
 	in := game.Input{Seq: 4_000_000_001, Buttons: game.ButtonUp | game.ButtonRight | game.ButtonFire, Angle: 40_000, Weapon: 2, ViewTick: 3_000_000_002, ViewFrac: 200}
+	next := game.Input{Seq: in.Seq + 1, Buttons: game.ButtonLeft, Angle: 12_345, Weapon: 2, ViewTick: in.ViewTick + 1, ViewFrac: 8}
 	welcome := Welcome{PlayerID: 7, Seed: 0xdeadbeef, Tick: 5400, Token: testToken()}
 	token := testToken()
 	pong := Pong{ClientTime: 123_456_789, Tick: 5401}
@@ -349,7 +370,8 @@ func TestGolden(t *testing.T) {
 	g := golden{
 		Join:     goldenJoin{Hex: hex.EncodeToString(AppendJoin(nil, "Rift_Runner-7")), Name: "Rift_Runner-7"},
 		Rejoin:   goldenRejoin{Hex: hex.EncodeToString(AppendRejoin(nil, "Rift_Runner-7", token)), Name: "Rift_Runner-7", Token: hex.EncodeToString(token[:])},
-		Input:    goldenInput{Hex: hex.EncodeToString(AppendInput(nil, in)), Seq: in.Seq, Buttons: uint8(in.Buttons), Angle: in.Angle, Weapon: in.Weapon, ViewTick: in.ViewTick, ViewFrac: in.ViewFrac},
+		Input:    goldenOne(in),
+		Inputs:   goldenInputs{Hex: hex.EncodeToString(AppendInputs(nil, in, next)), Inputs: []goldenInput{goldenOne(in), goldenOne(next)}},
 		Ping:     goldenPing{Hex: hex.EncodeToString(AppendPing(nil, 987_654_321)), ClientTime: 987_654_321},
 		Welcome:  goldenWelcome{Hex: hex.EncodeToString(AppendWelcome(nil, welcome)), PlayerID: 7, Seed: welcome.Seed, Tick: welcome.Tick, Token: hex.EncodeToString(token[:])},
 		Pong:     goldenPong{Hex: hex.EncodeToString(AppendPong(nil, pong)), ClientTime: pong.ClientTime, Tick: pong.Tick},

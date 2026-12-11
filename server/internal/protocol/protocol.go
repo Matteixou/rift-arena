@@ -95,10 +95,25 @@ type Ping struct {
 	ClientTime uint32
 }
 
-// Taille exacte des messages client de taille fixe.
+// MaxInputs est le nombre d'inputs qu'un message Input peut porter. Le client
+// en produit 60 par seconde et les envoie par deux : deux fois moins de
+// messages à lire pour le serveur.
+const MaxInputs = 2
+
+// Inputs est un message Input : un ou deux inputs, dans l'ordre de leurs
+// numéros. Un tableau plutôt qu'une tranche : le décodage n'alloue rien.
+type Inputs struct {
+	N  int
+	In [MaxInputs]game.Input
+}
+
+// List rend les inputs du message.
+func (m *Inputs) List() []game.Input { return m.In[:m.N] }
+
+// Taille d'un input dans un message Input, et taille exacte du Ping.
 const (
-	inputSize = 14
-	pingSize  = 5
+	inputRecord = 13
+	pingSize    = 5
 )
 
 // AppendJoin ajoute un message Join à b, sans jeton.
@@ -113,15 +128,24 @@ func AppendRejoin(b []byte, name string, token Token) []byte {
 	return append(AppendJoin(b, name), token[:]...)
 }
 
-// AppendInput ajoute un message Input à b.
+// AppendInput ajoute un message Input à b, avec un seul input.
 func AppendInput(b []byte, in game.Input) []byte {
+	return AppendInputs(b, in)
+}
+
+// AppendInputs ajoute un message Input à b, avec un ou deux inputs. Il n'en
+// vérifie pas le nombre : un message de trois inputs est refusé à la lecture.
+func AppendInputs(b []byte, ins ...game.Input) []byte {
 	b = append(b, MsgInput)
-	b = binary.LittleEndian.AppendUint32(b, in.Seq)
-	b = append(b, byte(in.Buttons))
-	b = binary.LittleEndian.AppendUint16(b, in.Angle)
-	b = append(b, in.Weapon)
-	b = binary.LittleEndian.AppendUint32(b, in.ViewTick)
-	return append(b, in.ViewFrac)
+	for _, in := range ins {
+		b = binary.LittleEndian.AppendUint32(b, in.Seq)
+		b = append(b, byte(in.Buttons))
+		b = binary.LittleEndian.AppendUint16(b, in.Angle)
+		b = append(b, in.Weapon)
+		b = binary.LittleEndian.AppendUint32(b, in.ViewTick)
+		b = append(b, in.ViewFrac)
+	}
+	return b
 }
 
 // AppendPing ajoute un message Ping à b.
@@ -130,8 +154,8 @@ func AppendPing(b []byte, clientTime uint32) []byte {
 	return binary.LittleEndian.AppendUint32(b, clientTime)
 }
 
-// DecodeClient décode un message du client : Join, game.Input ou Ping. La
-// taille est vérifiée avant toute lecture.
+// DecodeClient décode un message du client : Join, Inputs ou Ping. La taille
+// est vérifiée avant toute lecture.
 func DecodeClient(b []byte) (any, error) {
 	if len(b) == 0 {
 		return nil, malformed("message vide")
@@ -153,17 +177,23 @@ func DecodeClient(b []byte) (any, error) {
 		copy(j.Token[:], b[end:])
 		return j, nil
 	case MsgInput:
-		if len(b) != inputSize {
+		n := (len(b) - 1) / inputRecord
+		if len(b) != 1+n*inputRecord || n < 1 || n > MaxInputs {
 			return nil, malformed("Input de %d octets", len(b))
 		}
-		return game.Input{
-			Seq:      binary.LittleEndian.Uint32(b[1:]),
-			Buttons:  game.Buttons(b[5]),
-			Angle:    binary.LittleEndian.Uint16(b[6:]),
-			Weapon:   b[8],
-			ViewTick: binary.LittleEndian.Uint32(b[9:]),
-			ViewFrac: b[13],
-		}, nil
+		m := Inputs{N: n}
+		for i := range n {
+			r := b[1+i*inputRecord:]
+			m.In[i] = game.Input{
+				Seq:      binary.LittleEndian.Uint32(r),
+				Buttons:  game.Buttons(r[4]),
+				Angle:    binary.LittleEndian.Uint16(r[5:]),
+				Weapon:   r[7],
+				ViewTick: binary.LittleEndian.Uint32(r[8:]),
+				ViewFrac: r[12],
+			}
+		}
+		return m, nil
 	case MsgPing:
 		if len(b) != pingSize {
 			return nil, malformed("Ping de %d octets", len(b))

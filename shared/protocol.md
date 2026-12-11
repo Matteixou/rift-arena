@@ -109,6 +109,12 @@ diagonale (`floor(40 × 0,7071067811865476 + 0,5)`).
   indépendant de la fréquence d'affichage (30, 60 ou 144 images/s donnent
   toujours 60 inputs/s). Après un gel de l'onglet, il rattrape au plus 6 inputs
   par image.
+- Il les **envoie par deux** : 30 messages Input par seconde au lieu de 60. Un
+  input attend le suivant au plus un pas (16,7 ms de jeu). Le serveur lit deux
+  fois moins de messages, et il applique plus souvent exactement 2 inputs par
+  tick : mesuré avec 10 ms de gigue, 93 à 97 % des ticks, contre 32 à 44 % avec
+  un input par message (le reste à 1 ou 3). Un message de 3 inputs ou plus est
+  malformé (4000) ; un input seul (14 o) reste accepté.
 - La distance parcourue ne dépend que du nombre d'inputs, jamais du temps :
   la réconciliation rejoue les inputs non confirmés et retombe exactement sur
   la position du serveur.
@@ -202,15 +208,15 @@ Haut + bas (ou gauche + droite) s'annulent.
 
 ## Messages
 
-| Type | Nom      | Sens             | Contenu                                                                       | Taille     |
-| ---- | -------- | ---------------- | ----------------------------------------------------------------------------- | ---------- |
-| 0x01 | Join     | client → serveur | pseudo : `u8` longueur + ASCII (3 à 16 caractères), jeton facultatif (16 o)   | 5 à 34 o   |
-| 0x02 | Input    | client → serveur | `seq u32`, touches `u8`, angle `u16`, arme `u8`, tick vu `u32`, fraction `u8` | 14 o       |
-| 0x03 | Ping     | client → serveur | horodatage client `u32` (ms)                                                  | 5 o        |
-| 0x10 | Welcome  | serveur → client | id joueur `u16`, graine `u32`, tick `u32`, jeton de reprise (16 o)            | 27 o       |
-| 0x11 | Snapshot | serveur → client | en-tête + joueurs + événements                                                | 115 o + év |
-| 0x12 | Pong     | serveur → client | horodatage client `u32` (renvoyé tel quel), tick `u32`                        | 9 o        |
-| 0x13 | Score    | serveur → client | joueurs avec éliminations, morts et pseudo                                    | variable   |
+| Type | Nom      | Sens             | Contenu                                                                                               | Taille     |
+| ---- | -------- | ---------------- | ----------------------------------------------------------------------------------------------------- | ---------- |
+| 0x01 | Join     | client → serveur | pseudo : `u8` longueur + ASCII (3 à 16 caractères), jeton facultatif (16 o)                           | 5 à 34 o   |
+| 0x02 | Input    | client → serveur | 1 ou 2 inputs de 13 o : `seq u32`, touches `u8`, angle `u16`, arme `u8`, tick vu `u32`, fraction `u8` | 14 ou 27 o |
+| 0x03 | Ping     | client → serveur | horodatage client `u32` (ms)                                                                          | 5 o        |
+| 0x10 | Welcome  | serveur → client | id joueur `u16`, graine `u32`, tick `u32`, jeton de reprise (16 o)                                    | 27 o       |
+| 0x11 | Snapshot | serveur → client | en-tête + joueurs + événements                                                                        | 115 o + év |
+| 0x12 | Pong     | serveur → client | horodatage client `u32` (renvoyé tel quel), tick `u32`                                                | 9 o        |
+| 0x13 | Score    | serveur → client | joueurs avec éliminations, morts et pseudo                                                            | variable   |
 
 Le pseudo suit `^[A-Za-z0-9_-]{3,16}$`. Un pseudo déjà pris dans le salon reçoit
 un suffixe numérique (`Alice2`), en restant sous 16 caractères. La graine du

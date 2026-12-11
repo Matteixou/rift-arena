@@ -41,9 +41,22 @@ function setup() {
     setNow: (ms: number) => {
       now = ms;
     },
-    inputs: () => sent.filter((b) => b[0] === Msg.Input),
+    /** Messages Input envoyés, tels quels (un ou deux inputs chacun). */
+    messages: () => sent.filter((b) => b[0] === Msg.Input),
+    /** Chaque input envoyé, remis seul dans un message de 14 octets. */
+    inputs: () =>
+      sent
+        .filter((b) => b[0] === Msg.Input)
+        .flatMap((b) => {
+          const out: Uint8Array[] = [];
+          for (let o = 1; o < b.length; o += 13)
+            out.push(Uint8Array.of(Msg.Input, ...b.slice(o, o + 13)));
+          return out;
+        }),
   };
 }
+
+const seqOf = (input: Uint8Array) => new DataView(input.buffer).getUint32(1, true);
 
 function player(id: number, extra: Partial<PlayerState> = {}): PlayerState {
   return { id, x: 720, y: 720, angle: 0, health: 100, weapon: 0, flags: 0, ...extra };
@@ -80,8 +93,39 @@ describe('OnlineGame', () => {
     expect(sent.filter((b) => b[0] === Msg.Ping)).toHaveLength(1);
   });
 
+  it('envoie les inputs par deux, dans l’ordre', () => {
+    const { game, messages, inputs } = setup();
+    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
+    for (let i = 0; i < 60; i++) game.update(FRAME, idle);
+    expect(Math.abs(messages().length - 30)).toBeLessThanOrEqual(1);
+    expect(messages().every((m) => m.length === 27)).toBe(true);
+    expect(inputs().map(seqOf)).toEqual(inputs().map((_, i) => i + 1));
+  });
+
+  it('après des images longues, tout part dans l’ordre, deux inputs au plus par message', () => {
+    const { game, messages, inputs } = setup();
+    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
+    game.update(101, idle); // 6 inputs d'un coup (100 ms n'en font que 5,99)
+    expect(messages().map((m) => m.length)).toEqual([27, 27, 27]);
+    for (let i = 0; i < 9; i++) game.update(50, idle); // 3 inputs par image
+    expect(messages().every((m) => m.length === 14 || m.length === 27)).toBe(true);
+    const seqs = inputs().map(seqOf);
+    expect(seqs).toEqual(seqs.map((_, i) => i + 1));
+    expect(seqs.length).toBeGreaterThanOrEqual(6 + 9 * 3 - 1);
+  });
+
+  it('envoie chaque input seul si on le demande', () => {
+    const { game, messages } = setup();
+    game.inputsPerMessage = 1;
+    game.handle({ type: 'welcome', playerId: 1, seed: 0, tick: 0, token: TOKEN });
+    for (let i = 0; i < 6; i++) game.update(FRAME, idle);
+    expect(messages().length).toBeGreaterThanOrEqual(5);
+    expect(messages().every((m) => m.length === 14)).toBe(true);
+  });
+
   it('joint aux inputs l’instant où les autres joueurs sont affichés', () => {
     const { game, inputs } = setup();
+    game.inputsPerMessage = 1; // pour lire chaque input dès son image
     const lastView = () => {
       const v = new DataView((inputs().at(-1) ?? new Uint8Array(14)).buffer);
       return [v.getUint32(9, true), v.getUint8(13)];

@@ -159,4 +159,48 @@ describe.skipIf(!server)('partie en ligne contre un vrai serveur', () => {
     },
     150_000,
   );
+
+  it.skipIf(!measure)(
+    'mesure : inputs appliqués par tick, envoyés un par un ou par deux',
+    async () => {
+      const base = server ?? '';
+      // Gigue de 10 ms : les messages arrivent tantôt avant, tantôt après un tick.
+      const link = { latency: 0, jitter: 10, loss: 0 };
+      const measureMode = async (perMessage: 1 | 2) => {
+        const url = roomSocketUrl(base, await createRoom(base));
+        const alice = new Client(url, 'Alice', link);
+        alice.game.inputsPerMessage = perMessage;
+        const seen = new Map<number, number>(); // tick → dernier input appliqué
+        const handle = alice.socket.onMessage;
+        alice.socket.onMessage = (m) => {
+          if (m.type === 'snapshot') seen.set(m.tick, m.lastSeq);
+          handle(m);
+        };
+        await play([alice], 5000, () => alice.game.alive);
+        seen.clear();
+        const start = performance.now();
+        await play([alice], 25_000, () => performance.now() - start > 20_000);
+        await closeAll([alice]);
+        // Inputs appliqués à chaque tick, sur les ticks consécutifs reçus.
+        const counts = [0, 0, 0, 0, 0];
+        for (const [tick, seq] of seen) {
+          const before = seen.get(tick - 1);
+          if (before === undefined) continue;
+          const i = Math.min(seq - before, 4);
+          counts[i] = (counts[i] ?? 0) + 1;
+        }
+        const total = counts.reduce((a, b) => a + b, 0);
+        return counts.map((n) => Math.round((1000 * n) / total) / 10);
+      };
+      const one = await measureMode(1);
+      const two = await measureMode(2);
+      console.info(
+        `Inputs appliqués par tick (% des ticks : 0 / 1 / 2 / 3 / 4+), gigue 10 ms :\n` +
+          `  un par message   ${one.join(' / ')}\n  deux par message ${two.join(' / ')}`,
+      );
+      expect(one[2]).toBeGreaterThan(0);
+      expect(two[2]).toBeGreaterThan(0);
+    },
+    90_000,
+  );
 });

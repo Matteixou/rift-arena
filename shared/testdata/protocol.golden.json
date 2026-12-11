@@ -17,6 +17,29 @@
     "viewTick": 3000000002,
     "viewFrac": 200
   },
+  "inputs": {
+    "hex": "0201286bee19409c02025ed0b2c802286bee04393002035ed0b208",
+    "inputs": [
+      {
+        "hex": "0201286bee19409c02025ed0b2c8",
+        "seq": 4000000001,
+        "buttons": 25,
+        "angle": 40000,
+        "weapon": 2,
+        "viewTick": 3000000002,
+        "viewFrac": 200
+      },
+      {
+        "hex": "0202286bee04393002035ed0b208",
+        "seq": 4000000002,
+        "buttons": 4,
+        "angle": 12345,
+        "weapon": 2,
+        "viewTick": 3000000003,
+        "viewFrac": 8
+      }
+    ]
+  },
   "ping": {
     "hex": "03b168de3a",
     "clientTime": 987654321

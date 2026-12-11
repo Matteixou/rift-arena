@@ -149,8 +149,8 @@ type (
 		err error
 	}
 	inputMsg struct {
-		s  *Session
-		in game.Input
+		s     *Session
+		batch protocol.Inputs
 	}
 	pingMsg struct {
 		s *Session
@@ -280,7 +280,9 @@ func (r *Room) handle(m any) {
 		s, err := r.join(m.name)
 		m.reply <- joinResult{s, err}
 	case inputMsg:
-		r.input(m.s, m.in)
+		for _, in := range m.batch.List() {
+			r.input(m.s, in)
+		}
 	case pingMsg:
 		if mb := r.member(m.s); mb != nil {
 			r.sendDroppable(mb, protocol.AppendPong(nil, protocol.Pong{ClientTime: m.t, Tick: r.world.Tick()}))
@@ -662,8 +664,8 @@ func (s *Session) CloseStatus() (int, string) {
 	return s.code, s.reason
 }
 
-// Input transmet un input au salon.
-func (s *Session) Input(in game.Input) { s.send(inputMsg{s, in}) }
+// Input transmet au salon les inputs d'un message (un ou deux).
+func (s *Session) Input(m protocol.Inputs) { s.send(inputMsg{s, m}) }
 
 // Ping demande un Pong au salon.
 func (s *Session) Ping(clientTime uint32) { s.send(pingMsg{s, clientTime}) }
