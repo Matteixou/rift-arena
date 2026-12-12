@@ -37,7 +37,7 @@ import { FIXED_SCALE } from '../src/game/rules';
 import { roomSocketUrl } from '../src/net/api';
 import { Flag } from '../src/net/protocol';
 import { PERFECT_LINK } from '../src/net/socket';
-import { cameraOffset } from '../src/render/camera';
+import { cameraOffset, lookOffset, viewZoom } from '../src/render/camera';
 
 const gameServer = process.env.RIFT_E2E_SERVER ?? 'http://localhost:8080';
 const map = parseTiledMap(arena);
@@ -51,9 +51,6 @@ const VIEW: View = { width: 960, height: 540 };
 const STILL: View = { width: 1280, height: 720 };
 const MEDIA = fileURLToPath(new URL('../../docs/media/', import.meta.url));
 const RIVALS = ['Lynx', 'Orion', 'Nova'];
-/** Regard de la caméra vers la visée : mêmes valeurs que render/scene.ts. */
-const LOOK_FACTOR = 0.2;
-const LOOK_MAX = 170;
 
 test.skip(process.env.RIFT_CAPTURE !== '1', 'captures : lancer avec RIFT_CAPTURE=1');
 test.use({
@@ -69,10 +66,12 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /**
  * Où placer le pointeur pour viser dans la direction angle depuis le joueur en
- * (sx, sy) unités. La caméra suit le joueur, décalée vers le pointeur et
- * arrêtée aux bords de la carte : le calcul le refait, en quelques passes.
+ * (sx, sy) unités. La caméra suit le joueur, zoomée, décalée vers le pointeur
+ * et arrêtée aux bords de la carte (render/camera.ts) : le calcul le refait,
+ * en quelques passes.
  */
 function pointerFor(view: View, sx: number, sy: number, angle: number, reach = 160) {
+  const zoom = viewZoom(view.width, view.height);
   const ux = Math.cos(angle);
   const uy = Math.sin(angle);
   let px = view.width / 2 + ux * reach;
@@ -80,25 +79,34 @@ function pointerFor(view: View, sx: number, sy: number, angle: number, reach = 1
   let ox = 0;
   let oy = 0;
   for (let i = 0; i < 4; i++) {
-    const lx = clamp((px - view.width / 2) * LOOK_FACTOR, LOOK_MAX);
-    const ly = clamp((py - view.height / 2) * LOOK_FACTOR, LOOK_MAX);
-    ox = Math.round(cameraOffset(sx + lx, view.width, MAP_W));
-    oy = Math.round(cameraOffset(sy + ly, view.height, MAP_H));
-    px = sx + ox + ux * reach;
-    py = sy + oy + uy * reach;
+    const lx = lookOffset(px, view.width, zoom);
+    const ly = lookOffset(py, view.height, zoom);
+    ox = Math.round(cameraOffset(sx + lx, view.width, MAP_W, zoom));
+    oy = Math.round(cameraOffset(sy + ly, view.height, MAP_H, zoom));
+    px = sx * zoom + ox + ux * reach;
+    py = sy * zoom + oy + uy * reach;
   }
   return {
     x: Math.max(4, Math.min(view.width - 4, px)),
     y: Math.max(4, Math.min(view.height - 4, py)),
-    /** Décalage de la caméra : position à l'écran d'un point = point + décalage. */
+    /** Caméra : position à l'écran d'un point = point × zoom + décalage. */
     ox,
     oy,
+    zoom,
   };
 }
 
-/** Le point (x, y) du monde est-il bien visible avec ce décalage de caméra ? */
-function onScreen(view: View, x: number, y: number, ox: number, oy: number): boolean {
-  return x + ox > 50 && x + ox < view.width - 50 && y + oy > 40 && y + oy < view.height - 80;
+/** Le point (x, y) du monde est-il bien visible avec cette caméra ? */
+function onScreen(view: View, x: number, y: number, cam: Camera): boolean {
+  const ex = x * cam.zoom + cam.ox;
+  const ey = y * cam.zoom + cam.oy;
+  return ex > 50 && ex < view.width - 50 && ey > 40 && ey < view.height - 80;
+}
+
+interface Camera {
+  ox: number;
+  oy: number;
+  zoom: number;
 }
 
 /** Positions passées d'un adversaire, pour le voir comme le navigateur le montre. */
@@ -206,7 +214,7 @@ async function fight(
   };
   let bias = 0;
   let lastWant = 0;
-  let cam = { ox: 0, oy: 0 };
+  let cam: Camera = { ox: 0, oy: 0, zoom: 1 };
   let lastLog = 0;
   let prevSelf: { t: number; x: number; y: number } | null = null;
   let vel = { x: 0, y: 0 };
@@ -246,7 +254,7 @@ async function fight(
         if (!shown) continue;
         const { x, y } = shown;
         const d = Math.hypot(x - sx, y - sy);
-        const seen = onScreen(view, x, y, cam.ox, cam.oy);
+        const seen = onScreen(view, x, y, cam);
         if (!best || (seen && !best.seen) || (seen === best.seen && d < best.d)) {
           best = { x, y, d, seen };
         }
@@ -276,8 +284,8 @@ async function fight(
         const deg = (a: number) => Math.round((a * 180) / Math.PI);
         log.push(
           `voulu ${deg(want)}° vu ${deg(self.angle)}° biais ${deg(bias)}° ` +
-            `joueur (${Math.round(sx)}, ${Math.round(sy)}) écran (${Math.round(sx + p.ox)}, ` +
-            `${Math.round(sy + p.oy)}) pointeur (${Math.round(p.x)}, ${Math.round(p.y)}) ` +
+            `joueur (${Math.round(sx)}, ${Math.round(sy)}) écran (${Math.round(sx * p.zoom + p.ox)}, ` +
+            `${Math.round(sy * p.zoom + p.oy)}) pointeur (${Math.round(p.x)}, ${Math.round(p.y)}) ` +
             `cible ${Math.round(best.d)} ${best.seen ? 'visible' : 'hors champ'} tir ${gun.on}`,
         );
       }

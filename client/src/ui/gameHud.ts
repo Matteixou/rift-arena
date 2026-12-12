@@ -140,7 +140,7 @@ export class GameHud {
     });
 
     const invite = el('div', 'hud-invite');
-    const copy = el('button', 'hud-button', 'Copier le lien du salon');
+    const copy = el('button', 'hud-button', 'Inviter : copier le lien');
     copy.type = 'button';
     copy.addEventListener('click', () => {
       // Dans l'iframe d'itch.io, ou hors HTTPS, le presse-papiers peut être
@@ -228,7 +228,11 @@ export class GameHud {
     const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
 
-    setText(this.stats, `${s.fps} FPS · ${s.ping === null ? '…' : `${s.ping} ms`}`);
+    // Le ping seul, comme dans un jeu : les images par seconde sont sur la
+    // page de debug (?debug=1).
+    setText(this.stats, s.ping === null ? '…' : `${s.ping} ms`);
+    this.stats.dataset.signal =
+      s.ping === null ? '' : s.ping < 80 ? 'good' : s.ping < 160 ? 'fair' : 'poor';
     this.updateTimer(s);
     this.updateHealth(s, now, dt);
     this.updateAmmo(s, now);

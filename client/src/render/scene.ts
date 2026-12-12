@@ -2,14 +2,16 @@ import { Application, Container, Graphics, Sprite, Text } from 'pixi.js';
 import { type GameMap, mapSizeUnits } from '../game/map';
 import { RULES } from '../game/rules';
 import type { Tracer } from '../local/localGame';
-import { cameraOffset } from './camera';
+import { cameraOffset, lookOffset, viewZoom } from './camera';
 import { PALETTE, playerColor } from './colors';
 import { Crosshair } from './crosshair';
 import { damp, easeOutCubic, Floaters, ParticleShape, Particles, shade, Shake } from './fx';
+import { Glows, lightSprite } from './lightLayer';
+import { mapLights, RIFT_COLOR, riftPath } from './lighting';
 import { drawMap } from './mapArt';
 import { ParticleView } from './particleView';
 import { gunShape, PlayerSprite } from './playerSprite';
-import { createTextures, type FxTextures } from './textures';
+import { createTextures, type FxTextures, TEXT_RESOLUTION } from './textures';
 
 /** Ce que la scène affiche d'un joueur, en unités. */
 export interface PlayerView {
@@ -55,9 +57,6 @@ export interface Ghost {
 /** Vitesse d'affichage des balles : le tir est instantané, la traînée le montre. */
 const BULLET_SPEED = 5200;
 const BULLET_TAIL = 120;
-/** Regard vers la visée : part de l'écart pointeur-centre, et plafond en pixels. */
-const LOOK_FACTOR = 0.2;
-const LOOK_MAX = 170;
 /** Par arme : écart du viseur, recul de la caméra et secousse au tir du joueur local. */
 const SELF_FIRE = [
   { spread: 7, kick: 3, trauma: 0 },
@@ -130,6 +129,10 @@ export class Scene {
   private readonly vignette: Sprite;
   private readonly crosshair = new Crosshair();
   private readonly tex: FxTextures;
+  private readonly glows: Glows;
+  /** Tracé principal de la faille, d'où montent les braises. */
+  private readonly riftLine: readonly number[];
+  private ember = 0;
 
   private readonly sparks = new Particles(384);
   private readonly debris = new Particles(320);
@@ -156,6 +159,10 @@ export class Scene {
   private pointer: { x: number; y: number } | null = null;
   private lookX = 0;
   private lookY = 0;
+  /** Pixels CSS par unité : voir camera.ts. */
+  private zoom = 1;
+  /** Coup de zoom d'une élimination : 0 au repos, 1 au moment du coup. */
+  private punch = 0;
   private cursorHidden = false;
   private readonly calm: boolean;
   private readonly maxHealth: number;
@@ -173,6 +180,9 @@ export class Scene {
     this.maxHealth = maxHealth;
     this.calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.tex = createTextures();
+    const lights = mapLights(map);
+    this.glows = new Glows(map, lights, this.tex);
+    this.riftLine = riftPath(map)[0] ?? [];
 
     this.sparkView = new ParticleView(this.sparks, this.tex, true);
     this.debrisView = new ParticleView(this.debris, this.tex, false);
@@ -188,6 +198,7 @@ export class Scene {
     for (let i = 0; i < FLOATERS; i++) {
       const t = new Text({
         text: '',
+        resolution: TEXT_RESOLUTION,
         style: {
           fontFamily: 'system-ui, sans-serif',
           fontSize: 16,
@@ -205,6 +216,8 @@ export class Scene {
     this.world.addChild(
       drawMap(map),
       this.decalLayer,
+      lightSprite(map, lights),
+      this.glows.layer,
       this.ghosts,
       this.debrisView.layer,
       this.playerLayer,
@@ -265,17 +278,22 @@ export class Scene {
    */
   follow(x: number, y: number): void {
     const { width, height } = this.app.screen;
+    const dpr = this.app.renderer.resolution;
+    this.zoom = viewZoom(width, height, dpr) * (1 + 0.045 * easeOutCubic(this.punch));
     let tx = 0;
     let ty = 0;
     if (this.pointer && this.playing && !this.calm) {
-      tx = clamp((this.pointer.x - width / 2) * LOOK_FACTOR, LOOK_MAX);
-      ty = clamp((this.pointer.y - height / 2) * LOOK_FACTOR, LOOK_MAX);
+      tx = lookOffset(this.pointer.x, width, this.zoom);
+      ty = lookOffset(this.pointer.y, height, this.zoom);
     }
     this.lookX = damp(this.lookX, tx, 5, this.dt);
     this.lookY = damp(this.lookY, ty, 5, this.dt);
+    // Calé sur les pixels physiques : la carte reste nette en mouvement.
+    const snap = (v: number): number => Math.round(v * dpr) / dpr;
+    this.world.scale.set(this.zoom);
     this.world.position.set(
-      Math.round(cameraOffset(x + this.lookX, width, this.mapWidth)),
-      Math.round(cameraOffset(y + this.lookY, height, this.mapHeight)),
+      snap(cameraOffset(x + this.lookX, width, this.mapWidth, this.zoom)),
+      snap(cameraOffset(y + this.lookY, height, this.mapHeight, this.zoom)),
     );
   }
 
@@ -294,7 +312,10 @@ export class Scene {
 
   /** Position à l'écran (pixels CSS) d'un point du monde, hors secousse. */
   toScreen(x: number, y: number): { x: number; y: number } {
-    return { x: x + this.world.position.x, y: y + this.world.position.y };
+    return {
+      x: x * this.zoom + this.world.position.x,
+      y: y * this.zoom + this.world.position.y,
+    };
   }
 
   drawPlayers(views: readonly PlayerView[]): void {
@@ -443,7 +464,10 @@ export class Scene {
           life: 0.16,
         });
       }
-      if (kill && !this.calm) this.shake.add(0.22);
+      if (kill && !this.calm) {
+        this.shake.add(0.22);
+        this.punch = 1;
+      }
     }
   }
 
@@ -469,6 +493,9 @@ export class Scene {
     this.updateRings(dt);
     this.updateDecals(dt);
     this.updateFloaters(dt);
+    this.glows.update(this.time, this.calm);
+    this.updateEmbers(dt);
+    this.punch = Math.max(0, this.punch - dt / 0.35);
 
     this.shake.update(dt);
     this.kickX = damp(this.kickX, 0, 16, dt);
@@ -494,6 +521,34 @@ export class Scene {
     if (playing !== this.cursorHidden) {
       this.cursorHidden = playing;
       this.canvas.style.cursor = playing ? 'none' : '';
+    }
+  }
+
+  /** Braises qui s'échappent de la faille et dérivent avant de s'éteindre. */
+  private updateEmbers(dt: number): void {
+    if (this.calm) return;
+    const line = this.riftLine;
+    const segments = line.length / 2 - 1;
+    if (segments < 1) return;
+    this.ember += dt;
+    while (this.ember > 0.06) {
+      this.ember -= 0.06;
+      const i = Math.floor(Math.random() * segments) * 2;
+      const t = Math.random();
+      const x = (line[i] ?? 0) + ((line[i + 2] ?? 0) - (line[i] ?? 0)) * t;
+      const y = (line[i + 1] ?? 0) + ((line[i + 3] ?? 0) - (line[i + 1] ?? 0)) * t;
+      this.sparks.spawn({
+        shape: ParticleShape.Glow,
+        x: x + rand(-3, 3),
+        y: y + rand(-3, 3),
+        vx: rand(-14, 14),
+        vy: rand(-34, -8),
+        size: rand(2.5, 5),
+        color: Math.random() < 0.6 ? RIFT_COLOR : 0xffd98a,
+        alpha: rand(0.5, 0.9),
+        drag: 0.4,
+        life: rand(1, 2.2),
+      });
     }
   }
 
@@ -610,13 +665,16 @@ export class Scene {
     color: number,
     alpha: number,
     life: number,
+    texture = this.tex.glow,
   ): void {
     const d = this.decals[this.decalCursor];
     this.decalCursor = (this.decalCursor + 1) % this.decals.length;
     if (!d) return;
     d.sprite.visible = true;
+    d.sprite.texture = texture;
     d.sprite.position.set(x, y);
-    d.sprite.scale.set(radius / 32);
+    d.sprite.rotation = texture === this.tex.glow ? 0 : rand(0, Math.PI * 2);
+    d.sprite.scale.set((radius * 2) / texture.width);
     d.sprite.tint = color;
     d.sprite.alpha = alpha;
     d.age = 0;
@@ -811,19 +869,9 @@ export class Scene {
       life: 0.35,
     });
     this.addRing(x, y, color, 12, 72, 0.45, 5);
-    this.addDecal(x, y, 22, shade(color, -0.65), 0.5, 12);
-    for (let i = 0; i < 4; i++) {
-      const a = rand(0, Math.PI * 2);
-      const d = rand(14, 28);
-      this.addDecal(
-        x + Math.cos(a) * d,
-        y + Math.sin(a) * d,
-        rand(5, 9),
-        shade(color, -0.6),
-        0.45,
-        12,
-      );
-    }
+    // Une tache de peinture à sa couleur, qui reste un moment au sol.
+    this.addDecal(x, y, 26, shade(color, -0.65), 0.5, 14);
+    this.addDecal(x, y, 40, shade(color, -0.15), 0.62, 14, this.tex.splat);
     if (self && !this.calm) this.shake.add(0.8);
   }
 
@@ -855,8 +903,4 @@ export class Scene {
       });
     }
   }
-}
-
-function clamp(v: number, max: number): number {
-  return Math.max(-max, Math.min(max, v));
 }

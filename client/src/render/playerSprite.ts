@@ -1,6 +1,6 @@
 import { Container, Graphics, Sprite, Text } from 'pixi.js';
 import { clamp01, damp, easeOutBack, easeOutCubic, shade } from './fx';
-import { FLASH_ANCHOR_X, type FxTextures } from './textures';
+import { FLASH_ANCHOR_X, type FxTextures, TEXT_RESOLUTION } from './textures';
 
 /** Silhouette d'une arme, dans le repère du joueur, qui regarde vers +x. */
 export interface GunShape {
@@ -86,9 +86,19 @@ export interface PlayerPose {
   self: boolean;
 }
 
+/** Épaules, dans le repère du joueur (qui regarde vers +x) : d'où partent les bras. */
+const SHOULDER_X = 1;
+const SHOULDER_Y = 10;
+const GEAR = 0x2a2e35;
+/** Chute à la mort : durée, puis attente au sol avant de disparaître. */
+const FALL = 0.32;
+const LIE = 0.75;
+const FADE = 0.45;
+
 /**
- * Un joueur vu de dessus : ombre, halo à sa couleur, épaules, tête, mains et
- * arme, avec recul, éclair de bouche, flash de dégâts, apparition, mort et
+ * Un joueur vu de dessus, comme un soldat : ombre, pieds qui marchent, sac,
+ * gilet à sa couleur avec épaulières, bras qui tiennent l'arme, casque. Avec
+ * recul, éclair de bouche, flash de dégâts, apparition, chute à la mort et
  * balancement de marche. Le pseudo et la barre de vie vivent dans un calque
  * à part (overhead), pour passer au-dessus des autres joueurs.
  */
@@ -98,7 +108,11 @@ export class PlayerSprite {
   readonly color: number;
 
   private readonly body = new Container();
+  private readonly footL = new Graphics();
+  private readonly footR = new Graphics();
   private readonly torso = new Graphics();
+  private readonly arms = new Graphics();
+  private readonly head = new Graphics();
   private readonly gunHolder = new Container();
   private readonly gun = new Graphics();
   private readonly hands = new Graphics();
@@ -107,18 +121,21 @@ export class PlayerSprite {
   private readonly floorLight: Sprite;
   private readonly shadow: Sprite;
   private readonly aura: Sprite;
-  private readonly shine: Sprite;
   private readonly hitGlow: Sprite;
   private readonly shield = new Graphics();
   private readonly label: Text;
   private readonly bar = new Graphics();
+  private readonly armColor: number;
+  private readonly edge: number;
 
   private weapon = -1;
   private recoil = 0;
   private flash = 0;
   private hitFlash = 0;
   private spawnT = 1;
-  private deathT = 1;
+  /** Secondes depuis la mort ; négatif : en vie. */
+  private deadFor = -1;
+  private fallSide = 1;
   private reloadPose = 0;
   private shieldAlpha = 0;
   private walk = 0;
@@ -131,21 +148,53 @@ export class PlayerSprite {
 
   constructor(name: string, color: number, tex: FxTextures) {
     this.color = color;
+    this.edge = shade(color, -0.75);
+    this.armColor = shade(color, -0.22);
 
-    this.shadow = glowSprite(tex, 0x000000, 0.5, 21, 3, 6);
-    this.shadow.scale.y *= 0.8;
-    this.aura = glowSprite(tex, color, 0.2, 34);
+    this.shadow = glowSprite(tex, 0x000000, 0.55, 22, 4, 6);
+    this.shadow.scale.y *= 0.85;
+    this.aura = glowSprite(tex, color, 0.18, 34);
     this.aura.blendMode = 'add';
-    this.floorLight = glowSprite(tex, 0xffb257, 0, 110);
+    this.floorLight = glowSprite(tex, 0xffb257, 0, 120);
     this.floorLight.blendMode = 'add';
 
+    for (const foot of [this.footL, this.footR]) {
+      foot.ellipse(0, 0, 5, 3.4).fill(0x1b1e23).stroke({ width: 1.5, color: OUTLINE });
+    }
+
+    // Liseré clair autour de la silhouette : lisible même sur un sol sombre.
+    // Puis sac à dos, gilet, épaulières.
     this.torso
-      .ellipse(-1, 0, 10, 15)
-      .fill(shade(color, -0.25))
-      .stroke({ width: 2, color: shade(color, -0.7) })
-      .circle(2, 0, 8.5)
+      .roundRect(-15.5, -9.5, 12, 19, 4.5)
+      .stroke({ width: 1.5, color: 0xffffff, alpha: 0.16 })
+      .roundRect(-9.6, -15.1, 18.2, 30.2, 8.6)
+      .stroke({ width: 1.5, color: 0xffffff, alpha: 0.2 })
+      .roundRect(-14, -8, 9, 16, 3)
+      .fill(GEAR)
+      .stroke({ width: 1.5, color: OUTLINE })
+      .rect(-12, -5.5, 5, 1.2)
+      .fill({ color: 0xffffff, alpha: 0.12 })
+      .roundRect(-8, -13.5, 15, 27, 7)
       .fill(color)
-      .stroke({ width: 2, color: shade(color, -0.6) });
+      .stroke({ width: 2, color: this.edge })
+      .roundRect(-6, -4, 9, 8, 2)
+      .fill(shade(color, -0.3))
+      .circle(SHOULDER_X - 1, -SHOULDER_Y, 5)
+      .fill(shade(color, 0.18))
+      .stroke({ width: 1.5, color: this.edge })
+      .circle(SHOULDER_X - 1, SHOULDER_Y, 5)
+      .fill(shade(color, 0.18))
+      .stroke({ width: 1.5, color: this.edge });
+
+    // Casque : plus sombre que le gilet, un reflet et la visière vers l'avant.
+    this.head
+      .circle(1, 0, 7.6)
+      .fill(shade(color, -0.45))
+      .stroke({ width: 2, color: OUTLINE })
+      .roundRect(4.5, -4.2, 3.2, 8.4, 1.6)
+      .fill(0x0f1216)
+      .circle(-1, -2.6, 2.6)
+      .fill({ color: 0xffffff, alpha: 0.28 });
 
     this.muzzle = new Sprite(tex.flash);
     this.muzzle.anchor.set(FLASH_ANCHOR_X, 0.5);
@@ -156,13 +205,12 @@ export class PlayerSprite {
     this.muzzleGlow.blendMode = 'add';
 
     this.gunHolder.addChild(this.gun, this.hands, this.muzzleGlow, this.muzzle);
-    this.body.addChild(this.torso, this.gunHolder);
+    this.body.addChild(this.footL, this.footR, this.torso, this.arms, this.gunHolder, this.head);
 
-    this.shine = glowSprite(tex, 0xffffff, 0.22, 7, -3, -5);
-    this.hitGlow = glowSprite(tex, 0xffffff, 0, 22);
+    this.hitGlow = glowSprite(tex, 0xffffff, 0, 24);
     this.hitGlow.blendMode = 'add';
 
-    this.shield.circle(0, 0, 23).stroke({ width: 2, color: shade(color, 0.5) });
+    this.shield.circle(0, 0, 24).stroke({ width: 2, color: shade(color, 0.5) });
     this.shield.alpha = 0;
 
     this.root.addChild(
@@ -171,12 +219,12 @@ export class PlayerSprite {
       this.floorLight,
       this.shield,
       this.body,
-      this.shine,
       this.hitGlow,
     );
 
     this.label = new Text({
       text: name,
+      resolution: TEXT_RESOLUTION,
       style: {
         fontFamily: 'system-ui, sans-serif',
         fontSize: 12,
@@ -187,7 +235,7 @@ export class PlayerSprite {
       },
     });
     this.label.anchor.set(0.5, 1);
-    this.label.position.set(0, -30);
+    this.label.position.set(0, -31);
     this.overhead.addChild(this.label, this.bar);
   }
 
@@ -204,11 +252,12 @@ export class PlayerSprite {
 
   spawn(): void {
     this.spawnT = 0;
-    this.deathT = 1;
+    this.deadFor = -1;
   }
 
   die(): void {
-    this.deathT = 0;
+    this.deadFor = 0;
+    this.fallSide = Math.random() < 0.5 ? -1 : 1;
   }
 
   /** Bout du canon, en unités du monde. */
@@ -237,44 +286,66 @@ export class PlayerSprite {
     this.root.position.set(p.x, p.y);
     this.overhead.position.set(p.x, p.y);
 
-    // Marche : balancement des épaules, proportionnel à la vitesse.
+    // Marche : les pieds avancent tour à tour, les épaules balancent.
     const speed = dt > 0 ? moved / dt : 0;
     this.walk = damp(this.walk, !p.dead && speed > 30 ? 1 : 0, 10, dt);
-    this.walkPhase += moved * 0.11;
-    const sway = Math.sin(this.walkPhase) * this.walk;
+    this.walkPhase += moved * 0.1;
+    const stride = Math.sin(this.walkPhase) * this.walk;
+    const sway = stride;
+    this.footL.position.set(-1 + stride * 7, -6);
+    this.footR.position.set(-1 - stride * 7, 6);
 
     this.recoil = damp(this.recoil, 0, 18, dt);
     this.flash = Math.max(0, this.flash - dt / 0.07);
     this.hitFlash = Math.max(0, this.hitFlash - dt / 0.12);
     this.reloadPose = damp(this.reloadPose, p.reloading && !p.dead ? 1 : 0, 12, dt);
     this.spawnT = Math.min(1, this.spawnT + dt / 0.4);
-    if (p.dead) this.deathT = Math.min(1, this.deathT + dt / 0.22);
+    if (p.dead && this.deadFor < 0) this.die();
+    if (p.dead) this.deadFor += dt;
+    else this.deadFor = -1; // revenu en vie sans spawn() : pas de chute en retard
 
-    this.body.rotation = p.angle;
-    this.torso.rotation = sway * 0.08;
+    this.torso.rotation = sway * 0.07;
     this.torso.x = -this.recoil * 1.5;
+    this.head.x = -this.recoil * 1.2;
     this.gunHolder.x = -this.recoil * gun.recoil - this.reloadPose * 5;
     this.gunHolder.y = sway * 0.8;
     this.gunHolder.rotation = this.reloadPose * 0.6;
+    this.drawArms(gun);
 
     const f = clamp01(this.flash * 1.6);
     this.muzzle.alpha = f;
     this.muzzle.scale.x = gun.flash * (0.8 + 0.4 * f);
     this.muzzle.scale.y = Math.sign(this.muzzle.scale.y) * gun.flash * (0.7 + 0.3 * f);
     this.muzzleGlow.alpha = f * 0.9;
-    this.floorLight.alpha = this.flash * 0.28;
+    this.floorLight.alpha = this.flash * 0.3;
     this.floorLight.position.set(Math.cos(p.angle) * gun.muzzle, Math.sin(p.angle) * gun.muzzle);
 
-    // Apparition : l'avatar « claque » en place ; mort : il se ratatine et disparaît.
+    // Apparition : l'avatar « claque » en place.
     const pop = this.spawnT < 1 ? easeOutBack(this.spawnT) : 1;
-    const gone = p.dead ? easeOutCubic(this.deathT) : 0;
     const squash = 1 - 0.1 * this.hitFlash;
-    this.body.scale.set(pop * squash * (1 - 0.5 * gone) * (1 + 0.025 * Math.abs(sway)));
-    this.root.alpha = 1 - gone;
+    let scale = pop * squash * (1 + 0.02 * Math.abs(sway));
+    let alpha = 1;
+    let rotation = p.angle;
+    if (p.dead) {
+      // Mort : il bascule sur le côté, reste au sol un instant, puis s'efface.
+      const fall = easeOutCubic(clamp01(this.deadFor / FALL));
+      rotation += this.fallSide * 1.35 * fall;
+      scale *= 1 - 0.12 * fall;
+      alpha = 1 - clamp01((this.deadFor - FALL - LIE) / FADE);
+      this.body.tint = fall > 0.5 ? 0x8d8d8d : 0xffffff;
+      this.body.x = -Math.cos(p.angle) * 9 * fall;
+      this.body.y = -Math.sin(p.angle) * 9 * fall;
+    } else {
+      this.body.tint = 0xffffff;
+      this.body.position.set(0, 0);
+    }
+    this.body.rotation = rotation;
+    this.body.scale.set(scale);
+    this.root.alpha = alpha;
     this.overhead.alpha = p.dead ? 0 : Math.min(1, this.spawnT * 2);
     this.hitGlow.alpha = this.hitFlash * 0.9;
-    this.aura.alpha = 0.2 * pop;
-    this.shine.alpha = 0.22 * pop;
+    this.aura.alpha = p.dead ? 0 : 0.18 * pop;
+    this.shadow.alpha = 0.55 * pop;
 
     this.shieldAlpha = damp(this.shieldAlpha, p.shielded && !p.dead ? 1 : 0, 14, dt);
     const pulse = 0.5 + 0.5 * Math.sin(time * 11);
@@ -291,22 +362,47 @@ export class PlayerSprite {
     this.overhead.destroy({ children: true });
   }
 
+  /** Bras : des épaules jusqu'aux mains, qui suivent le recul et le rechargement. */
+  private drawArms(gun: GunShape): void {
+    const [bx, by, fx, fy] = gun.hands;
+    const cos = Math.cos(this.gunHolder.rotation);
+    const sin = Math.sin(this.gunHolder.rotation);
+    const hand = (x: number, y: number): [number, number] => [
+      this.gunHolder.x + x * cos - y * sin,
+      this.gunHolder.y + x * sin + y * cos,
+    ];
+    const [bhx, bhy] = hand(bx, by);
+    const [fhx, fhy] = hand(fx, fy);
+    const sx = SHOULDER_X + this.torso.x;
+    this.arms
+      .clear()
+      .moveTo(sx, SHOULDER_Y)
+      .lineTo(bhx, bhy)
+      .moveTo(sx, -SHOULDER_Y)
+      .lineTo(fhx, fhy)
+      .stroke({ width: 7, color: this.edge, cap: 'round', join: 'round' })
+      .moveTo(sx, SHOULDER_Y)
+      .lineTo(bhx, bhy)
+      .moveTo(sx, -SHOULDER_Y)
+      .lineTo(fhx, fhy)
+      .stroke({ width: 4, color: this.armColor, cap: 'round', join: 'round' });
+  }
+
   private setWeapon(weapon: number): void {
     this.weapon = weapon;
     const gun = gunShape(weapon);
     this.gun.clear();
     gun.draw(this.gun);
     const [bx, by, fx, fy] = gun.hands;
-    const skin = shade(this.color, -0.1);
-    const edge = shade(this.color, -0.65);
+    // Gants sombres : la couleur du joueur reste sur le gilet.
     this.hands
       .clear()
       .circle(bx, by, 3.6)
-      .fill(skin)
-      .stroke({ width: 1.5, color: edge })
+      .fill(GEAR)
+      .stroke({ width: 1.5, color: OUTLINE })
       .circle(fx, fy, 3.6)
-      .fill(skin)
-      .stroke({ width: 1.5, color: edge });
+      .fill(GEAR)
+      .stroke({ width: 1.5, color: OUTLINE });
     this.muzzle.x = gun.muzzle;
     this.muzzleGlow.x = gun.muzzle + 4;
   }

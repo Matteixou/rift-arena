@@ -14,7 +14,18 @@ export interface FxTextures {
   flash: Texture;
   /** Bords de l'écran assombris. */
   vignette: Texture;
+  /** Tache de peinture avec ses gouttes : ce que laisse un joueur éliminé. */
+  splat: Texture;
 }
+
+/**
+ * Résolution des textes du monde (pseudos, dégâts) : la caméra les grossit
+ * jusqu'à 2,5 fois, ils sont donc dessinés plus fin que l'écran.
+ */
+export const TEXT_RESOLUTION = Math.min(
+  4,
+  Math.ceil((typeof window === 'undefined' ? 1 : window.devicePixelRatio) * 2),
+);
 
 /** Abscisse de la base de l'éclair dans sa texture, en fraction de la largeur. */
 export const FLASH_ANCHOR_X = 0.28;
@@ -98,11 +109,54 @@ function vignetteTexture(): Texture {
   return Texture.from(canvas);
 }
 
+/** Hasard fixe : la tache a toujours la même forme. */
+function seeded(seed: number): () => number {
+  let s = seed;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function splatTexture(): Texture {
+  const { canvas, ctx } = canvas2d(128, 128);
+  const rnd = seeded(7);
+  ctx.fillStyle = 'white';
+  // Un corps irrégulier fait de disques qui se chevauchent…
+  for (let i = 0; i < 14; i++) {
+    const a = rnd() * Math.PI * 2;
+    const d = rnd() * 18;
+    ctx.beginPath();
+    ctx.arc(64 + Math.cos(a) * d, 64 + Math.sin(a) * d, 12 + rnd() * 12, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // … des coulures vers l'extérieur, et des gouttes plus loin.
+  for (let i = 0; i < 9; i++) {
+    const a = rnd() * Math.PI * 2;
+    const len = 30 + rnd() * 26;
+    const w = 3 + rnd() * 4;
+    ctx.beginPath();
+    ctx.moveTo(64 + Math.cos(a + 0.15) * 20, 64 + Math.sin(a + 0.15) * 20);
+    ctx.lineTo(64 + Math.cos(a) * len, 64 + Math.sin(a) * len);
+    ctx.lineTo(64 + Math.cos(a - 0.15) * 20, 64 + Math.sin(a - 0.15) * 20);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(64 + Math.cos(a) * len, 64 + Math.sin(a) * len, w, 0, Math.PI * 2);
+    ctx.fill();
+    const far = len + 6 + rnd() * 10;
+    ctx.beginPath();
+    ctx.arc(64 + Math.cos(a) * far, 64 + Math.sin(a) * far, 1.5 + rnd() * 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return Texture.from(canvas);
+}
+
 export function createTextures(): FxTextures {
   return {
     glow: glowTexture(),
     streak: streakTexture(),
     flash: flashTexture(),
     vignette: vignetteTexture(),
+    splat: splatTexture(),
   };
 }

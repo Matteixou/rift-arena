@@ -51,9 +51,51 @@ body {
 .hud-stats {
   top: 12px;
   left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--hud-font);
   font-size: 12px;
-  opacity: 0.7;
+  letter-spacing: 0.04em;
+  opacity: 0.75;
   font-variant-numeric: tabular-nums;
+}
+
+/* Qualité de la connexion : trois barres, comme un indicateur de réseau. */
+.hud-stats[data-signal]::before {
+  content: '';
+  width: 14px;
+  height: 10px;
+  background:
+    linear-gradient(currentcolor, currentcolor) 0 100% / 3px 40% no-repeat,
+    linear-gradient(currentcolor, currentcolor) 5px 100% / 3px 70% no-repeat,
+    linear-gradient(rgb(255 255 255 / 25%), rgb(255 255 255 / 25%)) 10px 100% / 3px 100% no-repeat;
+}
+
+.hud-stats[data-signal='good'] {
+  color: #7fd6a4;
+}
+
+.hud-stats[data-signal='good']::before {
+  background:
+    linear-gradient(currentcolor, currentcolor) 0 100% / 3px 40% no-repeat,
+    linear-gradient(currentcolor, currentcolor) 5px 100% / 3px 70% no-repeat,
+    linear-gradient(currentcolor, currentcolor) 10px 100% / 3px 100% no-repeat;
+}
+
+.hud-stats[data-signal='fair'] {
+  color: #f0e442;
+}
+
+.hud-stats[data-signal='poor'] {
+  color: var(--hud-danger);
+}
+
+.hud-stats[data-signal='poor']::before {
+  background:
+    linear-gradient(currentcolor, currentcolor) 0 100% / 3px 40% no-repeat,
+    linear-gradient(rgb(255 255 255 / 25%), rgb(255 255 255 / 25%)) 5px 100% / 3px 70% no-repeat,
+    linear-gradient(rgb(255 255 255 / 25%), rgb(255 255 255 / 25%)) 10px 100% / 3px 100% no-repeat;
 }
 
 /* Armes : emplacements numérotés, l'arme en main ressort. */
@@ -113,6 +155,18 @@ body {
   opacity: 0.6;
 }
 
+/* En partie, l'aide s'efface d'elle-même : Échap ouvre les réglages et les touches. */
+.hud-timer ~ .hud-help {
+  animation: hud-help-out 1s ease 12s forwards;
+}
+
+@keyframes hud-help-out {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
 /* --- Partie en ligne -------------------------------------------------- */
 
 .hud-timer {
@@ -153,14 +207,26 @@ body {
 }
 
 .hud-button {
-  font: inherit;
-  font-size: 13px;
+  font-family: var(--hud-font);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
   color: inherit;
-  padding: 4px 10px;
-  border: 1px solid #4c566a;
-  border-radius: 4px;
-  background: rgb(20 23 28 / 80%);
+  padding: 6px 14px 6px 12px;
+  border: 0;
+  border-left: 3px solid var(--hud-accent);
+  background: var(--hud-panel);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%);
   cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+
+.hud-button:hover {
+  color: #111;
+  background: var(--hud-accent);
 }
 
 .hud-button:focus-visible,

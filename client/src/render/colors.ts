@@ -20,14 +20,16 @@ export function playerColor(index: number): number {
 }
 
 export const PALETTE = {
-  background: 0x0e1116,
-  // Sol : béton bleuté froid, pour que les joueurs et les tirs ressortent.
-  floor: 0x1b2028,
-  floorAlt: 0x1d232b,
-  floorDark: 0x191d24,
-  wallTop: 0x3c4555,
-  wallFront: 0x252b36,
-  wallLight: 0x5d6880,
+  background: 0x0b0d11,
+  // Sol : béton bleuté froid, pour que les joueurs et les tirs ressortent. Ces
+  // couleurs sont celles d'un sol en pleine lumière : l'éclairage (lighting.ts)
+  // les assombrit loin des lampes.
+  floor: 0x2c3440,
+  floorAlt: 0x2f3743,
+  floorDark: 0x29303b,
+  wallTop: 0x4f5b72,
+  wallFront: 0x2d3443,
+  wallLight: 0x7988a8,
   crate: 0x9c6b37,
   crateDark: 0x5a3a1c,
   crateLight: 0xd6a15f,
