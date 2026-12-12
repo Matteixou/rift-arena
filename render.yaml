@@ -46,6 +46,8 @@ services:
       # Base du classement global (Neon), facultative : la chaîne de connexion
       # directe, secrète, ne s'écrit jamais ici. Render la demande seulement à
       # la création du Blueprint ; ensuite, elle se règle dans Environment.
-      # Absente, le jeu tourne sans classement. Guide : docs/deploiement.md.
+      # Absente, le jeu tourne sans classement. Le mot de passe peut être mis à
+      # part dans PGPASSWORD, réglée elle aussi dans Environment. Guide :
+      # docs/deploiement.md.
       - key: DATABASE_URL
         sync: false

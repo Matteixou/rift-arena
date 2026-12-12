@@ -12,17 +12,15 @@ le temps réel et le netcode (prédiction, interpolation, compensation de lag).
 Le serveur gratuit se met en veille quand personne ne joue : le premier
 chargement peut prendre une minute.
 
-**Les 14 user stories du cahier des charges sont codées**, avec deux réserves :
-pas de sensibilité de visée (US-10, [pourquoi](#choix-techniques)), et le
-classement (US-09) attend sa base Neon pour s'afficher en ligne ; il fonctionne en
-local avec PostgreSQL. Le serveur Go fait tourner les salons à 30 ticks/s ; le
-client se connecte en WebSocket, prédit ses propres déplacements, interpole les
-autres joueurs, et le serveur juge chaque tir sur ce que le tireur voyait. On peut
-créer un salon, partager son lien, jouer une manche de 3 min avec score et
-réapparition, et tout observer avec `?debug=1`. Avec une base, chaque manche
-terminée est enregistrée dans PostgreSQL et l'accueil affiche les meilleurs scores
-du jour et de la semaine. Un test Playwright joue une partie dans Chromium à
-chaque passage de la CI.
+**Les 14 user stories du cahier des charges sont codées**, avec une réserve : pas
+de sensibilité de visée (US-10, [pourquoi](#choix-techniques)). Le serveur Go fait
+tourner les salons à 30 ticks/s ; le client se connecte en WebSocket, prédit ses
+propres déplacements, interpole les autres joueurs, et le serveur juge chaque tir
+sur ce que le tireur voyait. On peut créer un salon, partager son lien, jouer une
+manche de 3 min avec score et réapparition, et tout observer avec `?debug=1`.
+Chaque manche terminée est enregistrée dans PostgreSQL (Neon en ligne) et
+l'accueil affiche les meilleurs scores du jour et de la semaine. Un test
+Playwright joue une partie dans Chromium à chaque passage de la CI.
 Les choix du netcode sont expliqués dans [`docs/netcode.md`](docs/netcode.md), les schémas
 d'architecture sont dans [`docs/architecture.md`](docs/architecture.md) et les licences dans
 [`CREDITS.md`](CREDITS.md). Le cahier des charges est dans
@@ -95,8 +93,9 @@ d'architecture sont dans [`docs/architecture.md`](docs/architecture.md) et les l
       10 joueurs pendant 5 minutes (détails plus bas).
 - [x] Page itch.io remplie (textes, captures, contrôles) et jeu testé depuis
       cette page, avec un second joueur ([`docs/itch.md`](docs/itch.md)).
-- [ ] Reste : brancher la base Neon en ligne (`DATABASE_URL` sur Render,
-      [guide](docs/deploiement.md)) et passer la page itch.io en public.
+- [x] Classement en ligne : base Neon gratuite à Francfort, testée avec une
+      manche complète sur le vrai serveur.
+- [ ] Reste : passer la page itch.io en public et publier la vidéo du devlog.
 
 ### Mesures
 

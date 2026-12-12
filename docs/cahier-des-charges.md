@@ -642,8 +642,7 @@ tient en 5 minutes.
 - [x] Un client modifié qui envoie une fausse position ou un tir trop rapide n'a
       aucun effet.
 - [x] Le serveur tient 30 ticks/s avec 10 joueurs sur l'instance gratuite.
-- [ ] Le classement s'affiche et n'accepte que les scores écrits par le serveur.
-      *(Fait et testé en local ; en ligne, il manque la base Neon.)*
+- [x] Le classement s'affiche et n'accepte que les scores écrits par le serveur.
 - [x] La CI est verte : lint, tests Go (-race), Vitest, tests croisés,
       Playwright.
 - [x] Couverture ≥ 80 % sur internal/game.

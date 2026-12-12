@@ -221,6 +221,11 @@ Dans **Edit game**, une fois le premier envoi arrivé :
    variable qu'à la création du Blueprint : s'il a été créé avant, ou si elle
    a été laissée vide, l'ajouter à la main (**Add Environment Variable**, clé
    `DATABASE_URL`). Cette valeur ne va jamais dans le dépôt.
+
+   Si la chaîne se copie mal (bouton **Copy snippet** refusé, retour à la
+   ligne au milieu), séparer le mot de passe : `DATABASE_URL` sans lui
+   (`postgresql://neondb_owner@<hôte>/neondb?sslmode=require&channel_binding=require`)
+   et le mot de passe seul dans `PGPASSWORD`. C'est le réglage actuel.
 5. Vérifier :
    - les journaux Render montrent « base du classement prête » avec
      `0001_init.sql` au premier démarrage, puis « serveur prêt » ;
@@ -287,24 +292,10 @@ change à chaque lancement du tunnel.
 
 ## Pas encore vérifié
 
-- Le test Playwright sur la CI GitHub (job « Bout en bout ») : il passe en
-  local, y compris sans carte graphique, mais n'a pas encore tourné sur GitHub.
-  Il bloque la publication et le redéploiement comme les autres tests ; en cas
-  d'échec, ses traces sont dans l'artefact `playwright-report` du run.
 - L'en-tête qui porte l'adresse des joueurs chez Render : Render ne le documente
   pas, d'où le test 3.
-- L'origine exacte de l'iframe d'itch.io : sa documentation ne la donne pas,
-  d'où le test 2.
-- La tenue à 10 joueurs sur 0,1 CPU.
-- Si Render demande une carte à l'inscription.
-- La clé API créée depuis la page web d'itch.io : la documentation de butler
-  parle de celle que crée `butler login`.
-- Le classement contre Neon : il a été testé avec PostgreSQL 17 dans Docker,
-  pas encore avec une vraie base Neon. Si Neon demande une carte à
-  l'inscription.
-- Si Render accepte `DATABASE_URL` vide à la création du Blueprint, et s'il
-  garde la valeur réglée dans **Environment** à chaque push : sa documentation
-  dit seulement qu'il ne demande ces variables qu'à la création.
+- Si Render accepte `DATABASE_URL` vide à la création du Blueprint : sa
+  documentation dit seulement qu'il ne demande ces variables qu'à la création.
 - Le gain de `GOMAXPROCS=1` sur la vraie instance : il a été mesuré sous un
   quota Docker de 0,1 vCPU, qui approche celui de Render sans l'égaler. Une
   fois en ligne, comparer le temps de tick de `/debug/metrics` avec et sans.
