@@ -224,6 +224,16 @@ body {
     color 0.15s;
 }
 
+.hud-link {
+  width: min(420px, calc(100vw - 24px));
+  padding: 6px 10px;
+  border: 0;
+  border-left: 3px solid var(--hud-accent);
+  background: var(--hud-panel);
+  color: inherit;
+  font-size: 12px;
+}
+
 .hud-button:hover {
   color: #111;
   background: var(--hud-accent);
@@ -807,6 +817,38 @@ body {
   }
 }
 
+/* Fenêtre étroite : les blocs du HUD s'empilent au lieu de se chevaucher. */
+@media (max-width: 600px) {
+  .hud-timer {
+    width: max-content;
+    max-width: calc(100% - 24px);
+    padding: 4px 12px;
+    font-size: 17px;
+    text-align: center;
+  }
+
+  .hud .hud-feed,
+  .hud-invite {
+    top: 54px;
+  }
+
+  .hud-weapons {
+    bottom: 88px;
+  }
+
+  .hud-health {
+    left: calc(50% - 62px);
+  }
+
+  .hud-health-bar {
+    width: min(220px, calc(100vw - 256px));
+  }
+
+  .hud-help {
+    display: none;
+  }
+}
+
 /* Fenêtre basse : le classement complet passe avant le podium. */
 @media (max-height: 640px) {
   .hud-podium {
@@ -1008,8 +1050,10 @@ body {
   margin-top: 0.18em;
   font-size: clamp(30px, 6.2vh, 62px);
   letter-spacing: 0.5em;
-  color: transparent;
-  -webkit-text-stroke: 1.5px var(--lobby-accent);
+  /* Contour seul : le fond des lettres cache les tracés qui se croisent dans la police. */
+  color: #0c0f14;
+  -webkit-text-stroke: 3px var(--lobby-accent);
+  paint-order: stroke fill;
 }
 
 .lobby-title::after {

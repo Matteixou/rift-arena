@@ -3,6 +3,7 @@ import { FEED_LIFETIME, type KillNotice } from '../online/onlineGame';
 import type { ScoreEntry } from '../net/protocol';
 import { playerColor } from '../render/colors';
 import { shade } from '../render/fx';
+import { copyText } from './clipboard';
 import { el, setText } from './dom';
 import { ranks, roundResult } from './roundResult';
 
@@ -148,18 +149,19 @@ export class GameHud {
     const copy = el('button', 'hud-button', 'Inviter : copier le lien');
     copy.type = 'button';
     copy.addEventListener('click', () => {
-      // Dans l'iframe d'itch.io, ou hors HTTPS, le presse-papiers peut être
-      // refusé ou absent : le bouton affiche alors le lien à recopier.
-      void Promise.resolve()
-        .then(() => navigator.clipboard.writeText(roomLink))
-        .then(
-          () => {
-            copy.textContent = 'Lien copié';
-          },
-          () => {
-            copy.textContent = roomLink;
-          },
-        );
+      void copyText(roomLink).then((copied) => {
+        if (copied) {
+          copy.textContent = 'Lien copié';
+          return;
+        }
+        // Copie refusée : le lien s'affiche, déjà sélectionné, à copier à la main.
+        const link = el('input', 'hud-link');
+        link.readOnly = true;
+        link.value = roomLink;
+        link.setAttribute('aria-label', 'Lien du salon');
+        copy.replaceWith(link);
+        link.select();
+      });
     });
     invite.appendChild(copy);
     if (notice) invite.appendChild(el('p', 'hud-notice', notice));

@@ -58,6 +58,24 @@ test('créer un salon, le rejoindre par lien, tirer et voir le score', async ({ 
   const code = new URL(link).searchParams.get('salon');
   expect(code).toMatch(/^[a-z2-9]{6}$/);
 
+  // Sur itch.io, l'iframe interdit navigator.clipboard : l'invitation se copie quand même.
+  const copied = alice.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new Error('interdit'));
+    return new Promise<string | null>((resolve) => {
+      document.addEventListener(
+        'copy',
+        () => {
+          const field = document.activeElement;
+          resolve(field instanceof HTMLTextAreaElement ? field.value : null);
+        },
+        { once: true },
+      );
+    });
+  });
+  await alice.getByRole('button', { name: 'Inviter' }).click();
+  await expect(alice.getByRole('button', { name: 'Lien copié' })).toBeVisible();
+  expect(await copied).toBe(link);
+
   // Bruno ouvre le lien dans un autre navigateur : le bouton devient « Rejoindre ».
   const bruno = await open();
   await join(bruno, link, 'Bruno', 'Rejoindre');
