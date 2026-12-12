@@ -659,8 +659,8 @@ tient en 5 minutes.
 - [x] `shared/protocol.md` : spécification du protocole binaire.
 - [x] `docs/netcode.md` : choix de conception (tick, prédiction, compensation de
       lag) et ce que tu ferais en V2.
-- [ ] Un Short ou devlog : « J'ai codé le netcode d'un shooter en Go ». *(Vidéo
-      montée, à publier.)*
+- ~~Un Short ou devlog : « J'ai codé le netcode d'un shooter en Go ».~~ *(Abandonné :
+  projet personnel, sans vidéo.)*
 
 ### Scénario de démo (5 min)
 

@@ -97,7 +97,6 @@ d'architecture sont dans [`docs/architecture.md`](docs/architecture.md) et les l
       ([`docs/itch.md`](docs/itch.md)).
 - [x] Classement en ligne : base Neon gratuite à Francfort, testée avec une
       manche complète sur le vrai serveur.
-- [ ] Reste : publier la vidéo du devlog.
 
 ### Mesures
 
