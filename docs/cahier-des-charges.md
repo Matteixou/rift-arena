@@ -646,16 +646,15 @@ tient en 5 minutes.
 - [x] La CI est verte : lint, tests Go (-race), Vitest, tests croisés,
       Playwright.
 - [x] Couverture ≥ 80 % sur internal/game.
-- [ ] Le jeu est en ligne sur itch.io et le serveur sur Render (ou le plan B est
-      documenté). *(Render et Vercel en ligne ; page itch.io prête, en brouillon.)*
+- [x] Le jeu est en ligne sur itch.io et le serveur sur Render (ou le plan B est
+      documenté).
 - [x] Le coût total du projet est de 0 €.
 
 ### Livrables portfolio
 
 - [x] README avec GIF de partie, schéma d'architecture, explication du netcode en
       10 lignes et lien de démo.
-- [x] Page itch.io avec captures, contrôles et lien vers le dépôt GitHub. *(En
-      brouillon.)*
+- [x] Page itch.io avec captures, contrôles et lien vers le dépôt GitHub.
 - [x] Page de debug réseau accessible avec `?debug=1`.
 - [x] `shared/protocol.md` : spécification du protocole binaire.
 - [x] `docs/netcode.md` : choix de conception (tick, prédiction, compensation de

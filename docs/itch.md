@@ -54,9 +54,12 @@ Le réglage du projet est décrit dans [`deploiement.md`](deploiement.md).
 > Le premier chargement peut prendre une minute : le serveur gratuit se met en
 > veille quand personne ne joue.
 
-## Après la mise en ligne
+## État
 
-- Vérifier que le lien du salon copié depuis le jeu s'ouvre bien depuis la page
-  itch.io (voir le test 1 du guide de déploiement).
-- Ajouter le lien de la page itch.io au README (section « État ») une fois la
-  page publique.
+La page est publique depuis le 2026-12-12 : <https://matteixou.itch.io/rift-arena>.
+Vérifié ce jour-là sans compte itch.io : le jeu se lance depuis la page, se
+connecte au serveur, et le lien du salon copié depuis le jeu s'ouvre chez un
+autre joueur.
+
+Ce lien porte le numéro de la version publiée : il peut cesser de marcher après
+une nouvelle publication. En créer un nouveau suffit.

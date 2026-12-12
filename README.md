@@ -8,7 +8,8 @@ le temps réel et le netcode (prédiction, interpolation, compensation de lag).
 
 ## État
 
-**Jouer :** [rift-arena-gamma.vercel.app](https://rift-arena-gamma.vercel.app).
+**Jouer :** [rift-arena-gamma.vercel.app](https://rift-arena-gamma.vercel.app) ou
+[sur itch.io](https://matteixou.itch.io/rift-arena).
 Le serveur gratuit se met en veille quand personne ne joue : le premier
 chargement peut prendre une minute.
 
@@ -91,11 +92,12 @@ d'architecture sont dans [`docs/architecture.md`](docs/architecture.md) et les l
       animations » du système.
 - [x] Mesure sur la vraie instance gratuite de Render : 30 ticks/s tenus avec
       10 joueurs pendant 5 minutes (détails plus bas).
-- [x] Page itch.io remplie (textes, captures, contrôles) et jeu testé depuis
-      cette page, avec un second joueur ([`docs/itch.md`](docs/itch.md)).
+- [x] [Page itch.io](https://matteixou.itch.io/rift-arena) publique (textes,
+      captures, contrôles), jeu testé depuis cette page avec un second joueur
+      ([`docs/itch.md`](docs/itch.md)).
 - [x] Classement en ligne : base Neon gratuite à Francfort, testée avec une
       manche complète sur le vrai serveur.
-- [ ] Reste : passer la page itch.io en public et publier la vidéo du devlog.
+- [ ] Reste : publier la vidéo du devlog.
 
 ### Mesures
 
