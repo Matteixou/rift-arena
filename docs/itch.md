@@ -1,8 +1,10 @@
-# Page itch.io : textes prêts à coller
+# Page itch.io : textes de la page
 
-À coller dans **Edit game** sur itch.io. Remplacer `<toi>` par ton nom GitHub.
-Les captures sont prêtes dans [`media/`](media/) : `partie.gif` (une manche
-filmée, 7 s), `partie.png`, `debug.png` et `accueil.png`. Elles se refont avec
+Textes de **Edit game** sur itch.io.
+Les images sont dans [`media/`](media/) : `couverture.png` (Cover image),
+puis les captures `partie.png`, `fin.png`, `accueil.png` et `debug.png`. Le GIF
+`partie.gif` (3,5 Mo) dépasse la limite d'itch.io, 3 Mo par image : il ne sert
+que dans le README. La partie filmée et les captures se refont avec
 `client/playwright/capture.spec.ts` (commande dans le README).
 Le réglage du projet est décrit dans [`deploiement.md`](deploiement.md).
 
@@ -13,7 +15,8 @@ Le réglage du projet est décrit dans [`deploiement.md`](deploiement.md).
   manches de 3 minutes. Jouable à plusieurs dans le navigateur, sans compte.
 - **Classification** : Games · **Kind of project** : HTML
 - **Genre** : Shooter
-- **Tags** : multiplayer, top-down, shooter, browser, pvp, netcode, open-source
+- **Tags** : multiplayer, online-multiplayer, top-down-shooter, arena-shooter,
+  pvp, 2d, open-source
 - **Pricing** : No payments (gratuit)
 
 ## Description
@@ -46,7 +49,7 @@ Le réglage du projet est décrit dans [`deploiement.md`](deploiement.md).
 > simulées, prédiction activable.
 >
 > Code source, schéma d'architecture et explications :
-> https://github.com/<toi>/rift-arena
+> https://github.com/Matteixou/rift-arena
 >
 > Le premier chargement peut prendre une minute : le serveur gratuit se met en
 > veille quand personne ne joue.

@@ -634,31 +634,35 @@ tient en 5 minutes.
 
 ### Critères d'acceptation
 
-- [ ] Une manche de 3 min se joue en ligne à 4 joueurs minimum, de bout en bout,
-      sans erreur.
-- [ ] Le déplacement reste fluide avec 150 ms de latence et 2 % de perte
+- [x] Une manche de 3 min se joue en ligne à 4 joueurs minimum, de bout en bout,
+      sans erreur. *(10 bots pendant 5 min sur Render, 0 erreur ; pas encore à
+      4 humains.)*
+- [x] Le déplacement reste fluide avec 150 ms de latence et 2 % de perte
       simulées.
-- [ ] Un client modifié qui envoie une fausse position ou un tir trop rapide n'a
+- [x] Un client modifié qui envoie une fausse position ou un tir trop rapide n'a
       aucun effet.
-- [ ] Le serveur tient 30 ticks/s avec 10 joueurs sur l'instance gratuite.
+- [x] Le serveur tient 30 ticks/s avec 10 joueurs sur l'instance gratuite.
 - [ ] Le classement s'affiche et n'accepte que les scores écrits par le serveur.
-- [ ] La CI est verte : lint, tests Go (-race), Vitest, tests croisés,
+      *(Fait et testé en local ; en ligne, il manque la base Neon.)*
+- [x] La CI est verte : lint, tests Go (-race), Vitest, tests croisés,
       Playwright.
-- [ ] Couverture ≥ 80 % sur internal/game.
+- [x] Couverture ≥ 80 % sur internal/game.
 - [ ] Le jeu est en ligne sur itch.io et le serveur sur Render (ou le plan B est
-      documenté).
-- [ ] Le coût total du projet est de 0 €.
+      documenté). *(Render et Vercel en ligne ; page itch.io prête, en brouillon.)*
+- [x] Le coût total du projet est de 0 €.
 
 ### Livrables portfolio
 
-- [ ] README avec GIF de partie, schéma d'architecture, explication du netcode en
+- [x] README avec GIF de partie, schéma d'architecture, explication du netcode en
       10 lignes et lien de démo.
-- [ ] Page itch.io avec captures, contrôles et lien vers le dépôt GitHub.
-- [ ] Page de debug réseau accessible avec `?debug=1`.
-- [ ] `shared/protocol.md` : spécification du protocole binaire.
-- [ ] `docs/netcode.md` : choix de conception (tick, prédiction, compensation de
+- [x] Page itch.io avec captures, contrôles et lien vers le dépôt GitHub. *(En
+      brouillon.)*
+- [x] Page de debug réseau accessible avec `?debug=1`.
+- [x] `shared/protocol.md` : spécification du protocole binaire.
+- [x] `docs/netcode.md` : choix de conception (tick, prédiction, compensation de
       lag) et ce que tu ferais en V2.
-- [ ] Un Short ou devlog : « J'ai codé le netcode d'un shooter en Go ».
+- [ ] Un Short ou devlog : « J'ai codé le netcode d'un shooter en Go ». *(Vidéo
+      montée, à publier.)*
 
 ### Scénario de démo (5 min)
 
