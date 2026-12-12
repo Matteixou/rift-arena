@@ -17,3 +17,7 @@ test-results
 
 # Réglages locaux de Claude Code
 .claude/
+
+# Parties enregistrées (REPLAY_DIR) et vidéo du devlog
+/replays
+/devlog

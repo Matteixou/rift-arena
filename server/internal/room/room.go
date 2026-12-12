@@ -19,6 +19,7 @@ import (
 
 	"riftarena/internal/game"
 	"riftarena/internal/protocol"
+	"riftarena/internal/replay"
 )
 
 // Erreurs rendues par Join.
@@ -77,6 +78,10 @@ type Config struct {
 	// le classement. Il est appelé par la goroutine du salon : il ne doit
 	// jamais bloquer (store.Writer.Submit met en file et rend la main).
 	OnRoundEnd func(Result)
+
+	// Recorder garde de quoi rejouer les manches du salon (US-13). Facultatif :
+	// nil n'enregistre rien. Le salon le ferme en s'arrêtant.
+	Recorder *replay.Recorder
 }
 
 // Result est une manche terminée.
@@ -200,6 +205,7 @@ func (r *Room) Done() <-chan struct{} { return r.done }
 // reste vide pendant IdleTimeout.
 func (r *Room) Run(ctx context.Context) {
 	defer close(r.done)
+	defer r.closeRecorder()
 	ticker := time.NewTicker(time.Second / time.Duration(r.cfg.Rules.TickRate))
 	defer ticker.Stop()
 	r.log.Info("salon ouvert")
@@ -385,6 +391,7 @@ func (r *Room) join(name string) (*Session, error) {
 	if err := r.world.AddPlayer(id, name); err != nil {
 		return nil, err // impossible : allocID rend un identifiant libre
 	}
+	r.cfg.Recorder.Join(id, name)
 	s := &Session{ID: id, Name: name, room: r, out: make(chan []byte, outQueueSize), done: make(chan struct{})}
 	mb := &member{s: s, token: newToken(), queue: make([]game.Input, 0, inputQueueSize)}
 	r.members[id] = mb
@@ -465,6 +472,7 @@ func (r *Room) tick() bool {
 		n := min(len(mb.queue), mb.credits)
 		for _, in := range mb.queue[:n] {
 			r.world.ApplyInput(id, in)
+			r.cfg.Recorder.Input(id, in)
 			mb.lastApplied = in.Seq
 		}
 		mb.credits -= n
@@ -485,12 +493,14 @@ func (r *Room) tick() bool {
 	r.expired = r.expired[:0]
 	// 2. La simulation pure.
 	r.world.Step(1 / float64(rules.TickRate))
+	r.cfg.Recorder.Step()
 	events := r.world.DrainEvents()
 	// 3. Un snapshot par joueur, avec son dernier input appliqué.
 	r.broadcastSnapshot(events)
 	for _, e := range events {
 		switch e.Kind {
 		case game.EventRoundEnd:
+			r.cfg.Recorder.Check(r.world)
 			r.roundEnded(start)
 		case game.EventKill:
 			r.scoreDirty = true
@@ -621,6 +631,7 @@ func (r *Room) removeMember(mb *member, code int, reason string) {
 		return
 	}
 	r.world.RemovePlayer(mb.s.ID)
+	r.cfg.Recorder.Leave(mb.s.ID)
 	delete(r.members, mb.s.ID)
 	if i, ok := slices.BinarySearch(r.order, mb.s.ID); ok {
 		r.order = slices.Delete(r.order, i, i+1)
@@ -629,6 +640,14 @@ func (r *Room) removeMember(mb *member, code int, reason string) {
 	mb.s.close(code, reason)
 	r.scoreDirty = true
 	r.log.Info("joueur sorti", "id", mb.s.ID, "code", code, "raison", reason, "joueurs", len(r.members))
+}
+
+// closeRecorder termine l'enregistrement par une dernière empreinte.
+func (r *Room) closeRecorder() {
+	r.cfg.Recorder.Check(r.world)
+	if err := r.cfg.Recorder.Close(); err != nil {
+		r.log.Warn("enregistrement incomplet", "err", err)
+	}
 }
 
 func (r *Room) shutdown() {

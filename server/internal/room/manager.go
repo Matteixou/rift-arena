@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"riftarena/internal/game"
+	"riftarena/internal/replay"
 )
 
 // ErrTooManyRooms est rendue par Create quand le serveur a atteint MaxRooms.
@@ -45,6 +46,10 @@ type ManagerConfig struct {
 	ReconnectGrace time.Duration // voir Config.ReconnectGrace
 	Logger         *slog.Logger
 	OnRoundEnd     func(Result) // voir Config.OnRoundEnd
+
+	// Record ouvre l'enregistrement d'un nouveau salon (voir Config.Recorder).
+	// nil : aucun salon n'est enregistré.
+	Record func(code string, seed uint64) *replay.Recorder
 }
 
 // Manager crée les salons et les retrouve par leur code.
@@ -80,7 +85,7 @@ func (m *Manager) Create() (*Room, error) {
 	}
 	var seed [8]byte
 	_, _ = rand.Read(seed[:]) // ne rend jamais d'erreur
-	r := New(Config{
+	cfg := Config{
 		Code:           code,
 		Rules:          m.cfg.Rules,
 		Map:            m.cfg.Map,
@@ -90,7 +95,11 @@ func (m *Manager) Create() (*Room, error) {
 		ReconnectGrace: m.cfg.ReconnectGrace,
 		Logger:         m.cfg.Logger,
 		OnRoundEnd:     m.cfg.OnRoundEnd,
-	})
+	}
+	if m.cfg.Record != nil {
+		cfg.Recorder = m.cfg.Record(code, cfg.Seed)
+	}
+	r := New(cfg)
 	m.rooms[code] = r
 	m.wg.Add(1)
 	go func() {

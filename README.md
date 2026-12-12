@@ -12,7 +12,7 @@ le temps réel et le netcode (prédiction, interpolation, compensation de lag).
 Le serveur gratuit se met en veille quand personne ne joue : le premier
 chargement peut prendre une minute.
 
-**Étape 5 : test dans un vrai navigateur.** Le serveur Go fait tourner
+**Les 14 user stories du cahier des charges sont faites.** Le serveur Go fait tourner
 les salons à 30 ticks/s ; le client se connecte en WebSocket, prédit ses propres
 déplacements, interpole les autres joueurs, et le serveur juge chaque tir sur
 ce que le tireur voyait. On peut créer un salon, partager son lien, jouer une
@@ -80,6 +80,14 @@ d'architecture sont dans [`docs/architecture.md`](docs/architecture.md) et les l
       sont plus ou moins forts et placés à gauche ou à droite selon la distance.
       Bouton « Réglages » à l'accueil, Échap en partie : volume, touches de
       déplacement et de rechargement reconfigurables, gardés dans le navigateur.
+- [x] Rejeu des manches (US-13) : avec `REPLAY_DIR`, le serveur enregistre ce
+      qui entre dans la simulation de chaque salon ; `cmd/replay` rejoue la
+      partie et vérifie, par des empreintes SHA-256, qu'elle est identique bit
+      pour bit. Le fichier pèse environ 2 Ko par seconde à 10 bots.
+- [x] Rendu : caméra rapprochée, lampes et ombres portées par les murs, soldats
+      animés (pas, recul, rechargement, chute à la mort), particules, écran de
+      fin avec podium. Les mouvements se réduisent avec le réglage « réduire les
+      animations » du système.
 - [x] Mesure sur la vraie instance gratuite de Render : 30 ticks/s tenus avec
       10 joueurs pendant 5 minutes (détails plus bas).
 - [ ] Reste : la page itch.io (textes et captures prêts dans
@@ -140,6 +148,17 @@ Sans Go installé, le serveur tourne dans Docker :
 ```sh
 docker build -f docker/Dockerfile -t rift-arena-server .
 docker run --rm -p 8080:8080 rift-arena-server
+```
+
+Pour enregistrer les parties d'un serveur de développement, puis les rejouer et
+vérifier qu'elles sont identiques (sous PowerShell :
+`$env:REPLAY_DIR="../replays"; go run ./cmd/server`) :
+
+```sh
+cd server
+REPLAY_DIR=../replays go run ./cmd/server
+go run ./cmd/replay ../replays/<fichier>.rift            # éliminations et classement de chaque manche
+go run ./cmd/replay -round 2 ../replays/<fichier>.rift   # une seule manche
 ```
 
 Pour jouer contre des bots (il faut relever la limite de connexions par IP du
@@ -218,7 +237,7 @@ node scripts/gen-map.mjs
 
 Documentées dans [`.env.example`](.env.example) : `PORT`, `SHARED_DIR`,
 `DATABASE_URL`, `ALLOWED_ORIGINS`, `TRUST_PROXY`, `CLIENT_IP_HEADER`,
-`MAX_CONNS_PER_IP`, `MAX_ROOMS`. Les valeurs de production sont dans
+`MAX_CONNS_PER_IP`, `MAX_ROOMS`, `REPLAY_DIR`. Les valeurs de production sont dans
 [`render.yaml`](render.yaml), sauf `DATABASE_URL`, secrète, réglée dans Render.
 
 ## Structure
@@ -227,8 +246,10 @@ Documentées dans [`.env.example`](.env.example) : `PORT`, `SHARED_DIR`,
 server/                 Go
   cmd/server/           point d'entrée du serveur
   cmd/bot/              bots de test et de charge
+  cmd/replay/           rejeu d'une partie enregistrée
   internal/game/        simulation pure : monde, déplacement, armes, rembobinage (aucune I/O)
   internal/protocol/    codec binaire (aucune I/O)
+  internal/replay/      enregistrement et rejeu d'un salon
   internal/room/        salon : boucle à tick fixe, joueurs connectés, gestion des salons
   internal/server/      HTTP et WebSocket, limites par IP, classement en lecture seule
   internal/store/       PostgreSQL : écriture des manches, classement (requêtes sqlc dans db/)
@@ -241,7 +262,7 @@ client/                 TypeScript + Vite + PixiJS
   src/input/            clavier et souris, touches reconfigurables
   src/audio/            bruitages synthétisés et lecteur WebAudio
   src/local/            boucle à pas fixe de l'aperçu local
-  src/render/           PixiJS : carte, joueurs, caméra
+  src/render/           PixiJS : carte, éclairage, joueurs, effets, caméra
   src/ui/               salon, classement, HUD, réglages, page de debug
   src/e2e/              test de bout en bout contre un vrai serveur, client sans rendu
   playwright/           parcours d'un joueur dans Chromium, captures du README
@@ -300,8 +321,8 @@ que je changerais en V2 sont dans [`docs/netcode.md`](docs/netcode.md).
   message : une « perte » retarde le message et ceux qui le suivent, comme une
   retransmission.
 - **Hasard à graine dans l'état.** Le générateur (SplitMix64) est copié avec le
-  monde ; chaque manche tire sa graine de la précédente, ce qui suffit à la
-  rejouer avec ses inputs.
+  monde. Avec la graine du salon, les entrées et sorties des joueurs et leurs
+  inputs, une partie se rejoue à l'identique (`cmd/replay`).
 - **Plafond de rembobinage relevé à 400 ms** (200 ms dans le cahier des
   charges). À 150 ms de ping, le client demande environ 290 ms : avec 200 ms,
   41 % des balles touchaient une cible mobile, 71 % avec 400 ms. Mesures dans

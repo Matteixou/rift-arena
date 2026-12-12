@@ -12,6 +12,8 @@
 //	                  (True-Client-IP sur Render, Cf-Connecting-Ip derrière cloudflared)
 //	MAX_CONNS_PER_IP  connexions WebSocket simultanées par adresse (3)
 //	MAX_ROOMS         salons ouverts en même temps (50)
+//	REPLAY_DIR        dossier où enregistrer les parties, à rejouer avec
+//	                  cmd/replay ; absent, rien n'est enregistré
 package main
 
 import (
@@ -31,6 +33,7 @@ import (
 
 	"riftarena/internal/assets"
 	"riftarena/internal/game"
+	"riftarena/internal/replay"
 	"riftarena/internal/room"
 	"riftarena/internal/server"
 	"riftarena/internal/store"
@@ -93,6 +96,7 @@ func run(log *slog.Logger) error {
 		MaxRooms:   maxRooms,
 		Logger:     log,
 		OnRoundEnd: onRoundEnd,
+		Record:     recordTo(strings.TrimSpace(os.Getenv("REPLAY_DIR")), log),
 	})
 	srv := &http.Server{
 		Addr: ":" + cmp.Or(os.Getenv("PORT"), "8080"),
@@ -156,6 +160,29 @@ func openStore(ctx context.Context, url string, log *slog.Logger) (*store.Store,
 			return nil, fmt.Errorf("base du classement injoignable après 30 s : %w", err)
 		case <-time.After(3 * time.Second):
 		}
+	}
+}
+
+// recordTo enregistre chaque salon dans un fichier de dir. Pour le
+// développement : l'écriture se fait dans la goroutine du salon. Un fichier
+// impossible à créer se signale dans le journal et laisse la partie se jouer.
+func recordTo(dir string, log *slog.Logger) func(string, uint64) *replay.Recorder {
+	if dir == "" {
+		return nil
+	}
+	return func(code string, seed uint64) *replay.Recorder {
+		path := filepath.Join(dir, time.Now().UTC().Format("20060102-150405")+"-"+code+".rift")
+		err := os.MkdirAll(dir, 0o750)
+		var f *os.File
+		if err == nil {
+			f, err = os.Create(path)
+		}
+		if err != nil {
+			log.Warn("partie non enregistrée", "salon", code, "err", err)
+			return nil
+		}
+		log.Info("partie enregistrée", "salon", code, "fichier", path)
+		return replay.NewRecorder(f, seed)
 	}
 }
 

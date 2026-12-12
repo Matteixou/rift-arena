@@ -358,9 +358,10 @@ comparaison sans charge.
   le temps de la retransmission TCP.
 - **Snapshots par différence** et **joueurs visibles seulement** : moins de
   bande passante, et la fin du wallhack.
-- **Rejeu des manches** (US-13) : la simulation est déjà déterministe, et
-  l'instant vu fait partie de l'input. Enregistrer la graine et les inputs
-  suffit à rejouer une manche, tirs compensés compris.
+- **Rejeu dans le navigateur** : `cmd/replay` rejoue déjà une partie
+  enregistrée (graine, entrées, sorties et inputs, instant vu compris) et
+  vérifie son état bit pour bit. Reste à la montrer dans le client, avec la
+  caméra sur le joueur de son choix.
 - **Reprise après un rechargement de la page** : garder le jeton dans
   `sessionStorage` pour qu'un F5 rende la même place. Il reste en mémoire
   seulement pour l'instant, le plus prudent.
