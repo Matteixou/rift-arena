@@ -688,6 +688,132 @@ body {
   text-transform: uppercase;
 }
 
+/* Fin de manche : le résultat en grand, un podium, puis le classement. */
+/* (les paragraphes et listes du HUD sont en position absolue par défaut) */
+.hud .hud-scores-detail,
+.hud .hud-podium {
+  position: static;
+  margin: 0 0 14px;
+}
+
+.hud-scores-detail:empty,
+.hud-scores:not(.end) .hud-podium,
+.hud-podium:empty {
+  display: none;
+}
+
+.hud-scores.end {
+  min-width: 440px;
+  border-top: 3px solid rgb(255 255 255 / 35%);
+}
+
+.hud-scores.end .hud-scores-title {
+  margin-bottom: 2px;
+  font-size: 44px;
+  font-weight: 800;
+  line-height: 1.05;
+  animation: hud-result-in 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+
+.hud-scores.won {
+  border-top-color: var(--hud-accent);
+}
+
+.hud-scores.won .hud-scores-title {
+  color: var(--hud-accent);
+}
+
+@keyframes hud-result-in {
+  from {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+
+.hud-scores-detail {
+  font-size: 15px;
+  text-align: center;
+  opacity: 0.8;
+}
+
+.hud-podium {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.hud-podium-step {
+  display: grid;
+  justify-items: center;
+  width: 116px;
+}
+
+.hud-podium-step[data-place='1'] {
+  order: 2;
+  --height: 74px;
+  --delay: 0.5s;
+}
+
+.hud-podium-step[data-place='2'] {
+  order: 1;
+  --height: 52px;
+  --delay: 0.35s;
+}
+
+.hud-podium-step[data-place='3'] {
+  order: 3;
+  --height: 36px;
+  --delay: 0.2s;
+}
+
+.hud-podium-name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud-podium-kills {
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-podium-block {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: var(--height);
+  border-top: 4px solid var(--player);
+  background: linear-gradient(
+    color-mix(in srgb, var(--player) 45%, transparent),
+    color-mix(in srgb, var(--player) 8%, transparent)
+  );
+  font-size: 22px;
+  font-weight: 800;
+  transform-origin: bottom;
+  animation: hud-podium-up 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.15) var(--delay) both;
+}
+
+@keyframes hud-podium-up {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+/* Fenêtre basse : le classement complet passe avant le podium. */
+@media (max-height: 640px) {
+  .hud-podium {
+    display: none;
+  }
+}
+
 .hud-scores-table {
   width: 100%;
   border-collapse: collapse;

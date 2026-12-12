@@ -2,7 +2,9 @@ import type { WeaponRules } from '../game/rules';
 import { FEED_LIFETIME, type KillNotice } from '../online/onlineGame';
 import type { ScoreEntry } from '../net/protocol';
 import { playerColor } from '../render/colors';
+import { shade } from '../render/fx';
 import { el, setText } from './dom';
+import { ranks, roundResult } from './roundResult';
 
 /** Ce que le HUD affiche à chaque image. */
 export interface HudState {
@@ -63,11 +65,14 @@ export class GameHud {
   private readonly weaponItems: HTMLElement[] = [];
   private readonly scoresPanel: HTMLElement;
   private readonly scoresTitle: HTMLElement;
+  private readonly scoresDetail: HTMLElement;
+  private readonly podium: HTMLOListElement;
   private readonly scoresBody: HTMLTableSectionElement;
   private readonly damage: HTMLElement;
   private readonly help: HTMLElement;
   private readonly feedItems = new Map<KillNotice, HTMLElement>();
   private scoresKey = '';
+  private podiumKey = '';
 
   private lastHealth = -1;
   private trail = 1;
@@ -162,6 +167,9 @@ export class GameHud {
     this.scoresPanel = el('section', 'hud-scores');
     this.scoresPanel.hidden = true;
     this.scoresTitle = el('h2', 'hud-scores-title');
+    this.scoresDetail = el('p', 'hud-scores-detail');
+    this.podium = el('ol', 'hud-podium');
+    this.podium.setAttribute('aria-label', 'Podium');
     const table = el('table', 'hud-scores-table');
     const head = el('thead', '');
     const headRow = el('tr', '');
@@ -173,7 +181,7 @@ export class GameHud {
     head.appendChild(headRow);
     this.scoresBody = el('tbody', '');
     table.append(head, this.scoresBody);
-    this.scoresPanel.append(this.scoresTitle, table);
+    this.scoresPanel.append(this.scoresTitle, this.scoresDetail, this.podium, table);
 
     this.help = el('p', 'hud-help');
     this.setMovementKeys('ZQSD / WASD');
@@ -257,7 +265,12 @@ export class GameHud {
     const show = s.showScores || !s.playing;
     this.scoresPanel.hidden = !show;
     if (show) {
-      setText(this.scoresTitle, s.playing ? 'Scores' : 'Classement de la manche');
+      const result = s.playing ? null : roundResult(s.scores, s.selfId);
+      setText(this.scoresTitle, result?.title ?? 'Scores');
+      setText(this.scoresDetail, result?.detail ?? '');
+      this.scoresPanel.classList.toggle('end', result !== null);
+      this.scoresPanel.classList.toggle('won', result?.won === true);
+      if (result) this.renderPodium(s.scores);
       this.renderScores(s.scores, s.selfId);
     }
   }
@@ -340,9 +353,9 @@ export class GameHud {
       const item = el('li', mine ? 'hud-feed-item self' : 'hud-feed-item');
       item.style.setProperty('--feed-out', `${Math.max(0, FEED_LIFETIME - 0.5 - k.age)}s`);
       const killer = el('span', 'hud-name', k.killer);
-      killer.style.color = cssColor(playerColor(k.killerId - 1));
+      killer.style.color = nameColor(k.killerId);
       const victim = el('span', 'hud-name', k.victim);
-      victim.style.color = cssColor(playerColor(k.victimId - 1));
+      victim.style.color = nameColor(k.victimId);
       const icon = el('span', 'hud-feed-icon');
       icon.setAttribute('aria-label', 'a éliminé');
       item.append(killer, icon, victim);
@@ -358,18 +371,43 @@ export class GameHud {
     }
   }
 
+  /** Les trois premiers, sur des marches à leur couleur. Sans élimination, pas de marche. */
+  private renderPodium(scores: readonly ScoreEntry[]): void {
+    const key = scores.map((e) => `${e.id}:${e.kills}:${e.deaths}`).join(',');
+    if (key === this.podiumKey) return;
+    this.podiumKey = key;
+    const rank = ranks(scores);
+    this.podium.replaceChildren(
+      ...scores.slice(0, 3).flatMap((e, i) => {
+        if (e.kills === 0) return [];
+        const step = el('li', 'hud-podium-step');
+        step.dataset.place = String(i + 1);
+        step.style.setProperty('--player', cssColor(playerColor(e.id - 1)));
+        const name = el('span', 'hud-podium-name', e.name);
+        name.style.color = nameColor(e.id);
+        step.append(
+          name,
+          el('span', 'hud-podium-kills', String(e.kills)),
+          el('span', 'hud-podium-block', String(rank[i] ?? i + 1)),
+        );
+        return [step];
+      }),
+    );
+  }
+
   private renderScores(scores: readonly ScoreEntry[], selfId: number | null): void {
     const key = scores.map((e) => `${e.id}:${e.kills}:${e.deaths}`).join(',');
     if (key === this.scoresKey) return;
     this.scoresKey = key;
+    const rank = ranks(scores);
     this.scoresBody.replaceChildren(
       ...scores.map((e, i) => {
         const row = el('tr', e.id === selfId ? 'self' : '');
         row.style.setProperty('--row', String(i));
         const name = el('td', 'hud-name', e.name);
-        name.style.color = cssColor(playerColor(e.id - 1));
+        name.style.color = nameColor(e.id);
         row.append(
-          el('td', 'hud-rank', String(i + 1)),
+          el('td', 'hud-rank', String(rank[i] ?? i + 1)),
           name,
           el('td', '', String(e.kills)),
           el('td', '', String(e.deaths)),
@@ -378,6 +416,11 @@ export class GameHud {
       }),
     );
   }
+}
+
+/** Couleur d'un pseudo : celle du joueur, éclaircie pour se lire sur fond sombre. */
+function nameColor(id: number): string {
+  return cssColor(shade(playerColor(id - 1), 0.3));
 }
 
 /** Relance l'animation CSS portée par une classe. */
